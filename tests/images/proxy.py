@@ -1,9 +1,12 @@
 """Use normal mail clients and a cookie-aware HTTPS client on the test network."""
 import imaplib
 import os
+from pathlib import Path
 import socket
 import smtplib
 import ssl
+import subprocess
+import tempfile
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -37,7 +40,7 @@ def web():
     tls.set_alpn_protocols(["h2", "http/1.1"])
     with socket.create_connection((HOST, 443), timeout=10) as connection:
         with tls.wrap_socket(connection, server_hostname=HOST) as https:
-            assert https.selected_alpn_protocol() == "http/1.1"
+            assert https.selected_alpn_protocol() == "h2"
 
     with requests.Session() as browser:
         browser.verify = CA
@@ -47,6 +50,8 @@ def web():
             url = target if target.startswith("https://") else ORIGIN + target
             response = browser.get(url, timeout=10, allow_redirects=False, **kwargs)
             assert response.status_code == status, (response.url, response.status_code, response.text[:300])
+            if url.startswith(ORIGIN):
+                assert response.raw.version == 11, response.raw.version
             return response
 
         if PREFIX:
@@ -82,9 +87,47 @@ def web():
         logout = get(PREFIX + "/sso/logout", 302)
         assert urlsplit(logout.headers["Location"]).path == PREFIX + "/sso/login", logout.headers
         get(MAILBOX, 302)
-    print(f"OIDC callback, Cookie Path, introspection, Roundcube SSO and logout passed at {PREFIX or '/'}")
+        get("/internal/auth/user", 404)
+    print(f"HTTP/1.1 OIDC callback, Cookie Path, introspection, Roundcube SSO and logout passed at {PREFIX or '/'}")
+
+
+def web_http2():
+    with tempfile.TemporaryDirectory() as directory:
+        response_body = Path(directory) / "body"
+        cookies = Path(directory) / "cookies"
+        cookies.touch()
+
+        def request(path, expected, *args):
+            result = subprocess.run(
+                ["curl", "--http2", "--silent", "--show-error", "--max-time", "10",
+                 "--cacert", CA, "--cookie", str(cookies), "--cookie-jar", str(cookies),
+                 "--output", str(response_body), "--write-out", "%{http_version}\n%{http_code}\n%{redirect_url}",
+                 *args, ORIGIN + path],
+                text=True, capture_output=True, check=True,
+            )
+            protocol, status, redirect = result.stdout.split("\n", 2)
+            assert (protocol, status) == ("2", str(expected)), (path, result.stdout)
+            return redirect
+
+        login = PREFIX + "/sso/login"
+        request(login, 200)
+        assert "OpenID Connect" in response_body.read_text()
+        request(login, 302, "--data-urlencode", f"email={EMAIL}", "--data-urlencode",
+                "pw=fixture-only-password", "--data-urlencode", "submitAdmin=Sign in")
+        request(PREFIX + "/admin/user/settings", 200)
+        sso = request(MAILBOX, 302)
+        assert urlsplit(sso).path == MAILBOX + "sso.php", sso
+        index = request(MAILBOX + "sso.php", 302)
+        assert urlsplit(index).path == MAILBOX + "index.php", index
+        request(MAILBOX + "index.php", 200)
+        assert "Mailu Webmail" in response_body.read_text()
+        request(PREFIX + "/sso/logout", 302)
+        request(MAILBOX, 302)
+        request("/internal/auth/user", 404)
+    print(f"HTTP/2 local sign-in, Web UI and Roundcube SSO passed at {PREFIX or '/'}")
 
 
 if __name__ == "__main__":
     mail()
     web()
+    web_http2()

@@ -33,10 +33,14 @@ foreach (['en_US', 'en_GB', 'de', 'fr', 'ru', 'uk'] as $locale) {
 if (str_contains(__DIR__, '/roundcube/')) {
     define('INSTALL_PATH', dirname(__DIR__) . '/');
     require INSTALL_PATH . 'program/include/iniset.php';
-    verify(version_compare(RCMAIL_VERSION, '1.6.21', '>='), RCMAIL_VERSION);
+    verify(RCMAIL_VERSION === '1.6.22', RCMAIL_VERSION);
+    $carddav = file_get_contents(INSTALL_PATH . 'plugins/carddav/CHANGELOG.md');
+    verify(preg_match('/^## Version ([0-9.]+)/m', $carddav, $version) === 1 && $version[1] === '5.1.5',
+        'Unexpected CardDAV release');
     $spellcheck = new rcube_spellchecker('en');
     verify($spellcheck->check('hello') && !$spellcheck->check('heloo'), 'Roundcube spellcheck failed');
     echo 'Roundcube ', RCMAIL_VERSION, "\n";
+    echo 'CardDAV ', $version[1], "\n";
 }
 
 echo PHP_SAPI, ' PHP ', PHP_VERSION, " with active Snuffleupagus rules and Aspell dictionaries\n";

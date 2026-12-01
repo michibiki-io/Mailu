@@ -81,10 +81,13 @@ APK
 check_nginx() {
     local rendered
     rendered=$(exec_in "$1" nginx -T)
-    printf '%s\n' "$rendered" | grep -E '^[[:space:]]*http2 off;'
-    if printf '%s\n' "$rendered" | grep -Eq '^[[:space:]]*(http2[[:space:]]+on|listen[^;]*(http2|quic)|stream[[:space:]]*\{)'; then
-        echo "Unexpected HTTP/2, HTTP/3 or stream configuration in $1" >&2
+    printf '%s\n' "$rendered" | grep -E '^[[:space:]]*http2 on;'
+    if printf '%s\n' "$rendered" | grep -Eq '^[[:space:]]*(http2[[:space:]]+off|http3[[:space:]]+on|listen[^;]*quic|stream[[:space:]]*\{)'; then
+        echo "Unexpected HTTP or stream configuration in $1" >&2
         return 1
+    fi
+    if [[ $1 = front ]]; then
+        printf '%s\n' "$rendered" | grep -E '^[[:space:]]*proxy_http_version 1\.1;'
     fi
 }
 
@@ -117,10 +120,10 @@ WEB_BASE_PATH=
 WEBMAIL=snappymail
 "${compose[@]}" up -d --wait --wait-timeout 120 webmail
 check_webmail /var/www/snappymail
-exec_in webmail test -d /var/www/snappymail/snappymail/v/3.0.0
+exec_in webmail sh -ec 'test "$(printf "%s\n" /var/www/snappymail/snappymail/v/*/)" = /var/www/snappymail/snappymail/v/3.1.4/'
 headers=$(exec_in webmail curl -fsS -D - -o /dev/null \
     -H 'Host: mail.example.org' http://127.0.0.1/ | tr -d '\r')
 grep -q '^HTTP/1\.1 302 ' <<< "$headers"
 grep -qi '^Server: SnappyMail$' <<< "$headers"
 grep -qi '^Location: /webmail/sso\.php$' <<< "$headers"
-echo "SnappyMail 3.0.0 redirected to SSO through NGINX and FPM"
+echo "SnappyMail 3.1.4 redirected to SSO through NGINX and FPM"
