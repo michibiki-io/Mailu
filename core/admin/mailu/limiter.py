@@ -92,12 +92,17 @@ class LimitWraperFactory(object):
         if self.is_subject_to_suspicious_country(ip, None):
             app.logger.warn(f'Authentication attempt from {ip} has been blocked because of access from suspicious countries.')
             return True
-        else:
-            limiter = self.get_limiter(app.config["AUTH_RATELIMIT_USER"], 'auth-user')
-            is_rate_limited = self.is_subject_to_rate_limits(ip) and not limiter.test(device_cookie if device_cookie_name == username else username)
-            if is_rate_limited:
-                app.logger.warn(f'Authentication attempt from {ip} for {username} has been rate-limited.')
-            return is_rate_limited
+        limiter = self.get_limiter(app.config["AUTH_RATELIMIT_USER"], 'auth-user')
+        # User lookup is case-insensitive, so casing must not create a new bucket.
+        username = username.lower()
+        has_matching_device_cookie = (
+            device_cookie_name is not None
+            and device_cookie_name.lower() == username
+        )
+        is_rate_limited = self.is_subject_to_rate_limits(ip) and not limiter.test(device_cookie if has_matching_device_cookie else username)
+        if is_rate_limited:
+            app.logger.warn(f'Authentication attempt from {ip} for {username} has been rate-limited.')
+        return is_rate_limited
 
     def rate_limit_user(self, username, ip, device_cookie=None, device_cookie_name=None, password=''):
         client_network = utils.extract_network_from_ip(ip)
@@ -107,12 +112,17 @@ class LimitWraperFactory(object):
         else:
             self.trustworthy_country_ip_ratelimits(client_network)
         if self.is_subject_to_rate_limits(ip):
+            username = username.lower()
+            has_matching_device_cookie = (
+                device_cookie_name is not None
+                and device_cookie_name.lower() == username
+            )
             truncated_password = hmac.new(bytearray(username, 'utf-8'), bytearray(password, 'utf-8'), 'sha256').hexdigest()[-6:]
             if password and (self.storage.get(f'dedup2-{username}-{truncated_password}') > 0):
                 return
             limiter = self.get_limiter(app.config["AUTH_RATELIMIT_USER"], 'auth-user')
             self.storage.incr(f'dedup2-{username}-{truncated_password}', limits.parse(app.config['AUTH_RATELIMIT_USER']).GRANULARITY.seconds, True)
-            limiter.hit(device_cookie if device_cookie_name == username else username)
+            limiter.hit(device_cookie if has_matching_device_cookie else username)
             self.rate_limit_ip(ip, username)
 
     """ Device cookies as described on:
