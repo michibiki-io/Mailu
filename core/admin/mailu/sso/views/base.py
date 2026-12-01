@@ -47,7 +47,9 @@ def login():
                 destination = app.config['WEB_WEBMAIL']
         device_cookie, device_cookie_username = utils.limiter.parse_device_cookie(flask.request.cookies.get('rate_limit'))
         username = form.email.data
-        if username != device_cookie_username and utils.limiter.should_rate_limit_ip(client_ip):
+        has_matching_device_cookie = (device_cookie_username is not None
+                                      and device_cookie_username.lower() == username.lower())
+        if not has_matching_device_cookie and utils.limiter.should_rate_limit_ip(client_ip):
             flask.flash(_('Too many attempts from your IP (rate-limit)'), 'error')
             return flask.render_template('login.html', form=form, fields=fields)
         if utils.limiter.should_rate_limit_user(username, client_ip, device_cookie, device_cookie_username):
@@ -262,12 +264,9 @@ def _proxy():
         flask.current_app.logger.warning(f'Login failed by proxy - does not exist: {user} from {client_ip} through {flask.request.remote_addr}.')
         return flask.abort(500, 'You don\'t exist. Go away! (%s)' % email)
 
-    client_ip = flask.request.headers.get('X-Real-IP', flask.request.remote_addr)
-    try:
-        localpart, desireddomain = email.rsplit('@')
-    except Exception as e:
-        flask.current_app.logger.error('Error creating a new user via proxy for %s from %s: %s' % (email, client_ip, str(e)), e)
-        return flask.abort(500, 'You don\'t exist. Go away! (%s)' % email)
+    localpart, _, desireddomain = email.partition('@')
+    if not localpart or not desireddomain or '/' in localpart or '@' in desireddomain:
+        flask.abort(400, 'Invalid proxy authentication email address')
     domain = models.Domain.query.get(desireddomain) or flask.abort(500, 'You don\'t exist. Go away! (domain=%s)' % desireddomain)
     if not domain.max_users == -1 and len(domain.users) >= domain.max_users:
         flask.current_app.logger.warning('Too many users for domain %s' % domain)

@@ -79,8 +79,10 @@ Automatically created users have an unusable local password marker, not a shared
 or distributed temporary password. Administrators may set a password under their
 existing scoped permissions; the user can initialize it with fresh OIDC verification.
 
-Mailu-disabled or deleted accounts lose protected Web access and their session
-on the next request. Disabled accounts cannot perform new local, OIDC or
+Disabling an account through the management UI, API or CLI revokes its web
+sessions. Re-enabling the account requires a new sign-in. On upgrade to
+``2024.06.76-r1``, users whose existing authenticated sessions were stored under
+an anonymous session key must sign in again. Disabled accounts cannot perform new local, OIDC or
 application-token authentication. Established SMTP/IMAP connections are not
 forcibly disconnected. IdP rejection/revocation affects OIDC authentication and
 OIDC-origin sessions, while independent local passwords/sessions and application
@@ -219,7 +221,9 @@ SMTP・IMAP はブラウザーセッションを引き継がず、入力され�
 上限に達していても、既存ユーザーはログインできる。
 自動作成ユーザーに利用可能な仮パスワードは配布しない。
 
-Mailu で無効化・削除されたユーザーは、次の保護対象 Web リクエストで拒否され、セッションを破棄する。
+管理画面、API、CLI でアカウントを無効化すると Web セッションが失効する。
+アカウントを再有効化した後は再ログインが必要となる。
+``2024.06.76-r1`` への更新時には、匿名セッションのキーで保存されたログイン済みセッションも失効する。
 無効ユーザーの新規認証は、ローカル・OIDC・アプリトークンのいずれも拒否する。
 接続済みの SMTP・IMAP は強制切断しない。
 IdP 側の拒否・失効は OIDC 認証と OIDC 起源セッションに作用し、

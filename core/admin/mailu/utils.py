@@ -203,6 +203,7 @@ class DictStore:
 
     def get(self, key):
         """ load item from store. """
+        key = want_bytes(key)
         with self.lock:
             if self.expiry.get(key, float("inf")) <= time.time():
                 self.delete(key)
@@ -210,6 +211,7 @@ class DictStore:
 
     def put(self, key, value, ttl=None):
         """ save item to store. """
+        key = want_bytes(key)
         with self.lock:
             for expired in [k for k, until in self.expiry.items() if until <= time.time()]:
                 self.delete(expired)
@@ -218,6 +220,7 @@ class DictStore:
 
     def delete(self, key):
         """ delete item from store. """
+        key = want_bytes(key)
         try:
             del self.dict[key]
             self.expiry.pop(key, None)
@@ -258,8 +261,14 @@ class MailuSession(CallbackDict, SessionMixin):
                 # => start new session
                 pass
             else:
-                (self._uid, self._sid, self._created) = parsed
-                self._key = key
+                user_id = initial.get('_user_id')
+                if user_id and parsed[0] != self.app.session_config.gen_uid(user_id):
+                    # Old authenticated sessions under an anonymous UID cannot be revoked by user.
+                    self.app.session_store.delete(key)
+                    initial = None
+                else:
+                    (self._uid, self._sid, self._created) = parsed
+                    self._key = key
 
         if initial is None:
             # start new session

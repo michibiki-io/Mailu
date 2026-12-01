@@ -1,6 +1,7 @@
 """Real Flask application and PyOIDC protocol regression tests, no live IdP."""
 import importlib.metadata
 import io
+import ipaddress
 import os
 import pickle
 import re
@@ -14,8 +15,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import flask
 from Cryptodome.PublicKey import RSA
 from jwkest.jwk import RSAKey
+from srslib import SRS
 from mailu import create_app_from_config, configuration, models, oidc, utils
 from mailu.internal import nginx
+from mailu.internal.views.postfix import _has_full_srs_hash
 
 from fake_idp import EMAIL, ISSUER, FakeIdP
 
@@ -430,6 +433,110 @@ class OidcTests(unittest.TestCase):
         self.assertEqual(client.get('/api/v1/user').status_code,401)
         self.assertEqual(client.get('/api/v1/user',headers={'Authorization':'Bearer wrong-token'}).status_code,403)
         self.assertEqual(client.get('/api/v1/user',headers={'Authorization':'Bearer unit-management-token'}).status_code,200)
+
+    def test_account_disable_revokes_local_and_oidc_sessions(self):
+        manager = models.User(domain=self.user().domain, localpart='manager', global_admin=True)
+        manager.set_password('manager-password')
+        models.db.session.add(manager)
+        models.db.session.commit()
+        cookie_name = self.app.config['SESSION_COOKIE_NAME']
+
+        for channel in ('admin', 'api', 'cli'):
+            with self.subTest(channel=channel):
+                self.client = self.app.test_client()
+                self.login()
+                local = self.app.test_client()
+                with local.session_transaction() as session:
+                    session['login_context'] = True
+                anonymous_key = local.get_cookie(cookie_name).value.encode()
+                response = local.post('/sso/login', data={
+                    'email': EMAIL, 'pw': 'local-password', 'submitAdmin': 'Sign in',
+                })
+                self.assertEqual(response.status_code, 302)
+                keys = [client.get_cookie(cookie_name).value.encode() for client in (local, self.client)]
+                user_prefix = self.app.session_config.gen_uid(EMAIL)
+                self.assertTrue(all(key.startswith(user_prefix) for key in keys))
+                self.assertNotIn(anonymous_key, self.app.session_store.list())
+                for client in (local, self.client):
+                    with self.app.app_context():
+                        self.assertEqual(client.get('/internal/auth/user').status_code, 200)
+
+                if channel == 'api':
+                    api = create_app_from_config(TestConfig(self.config.uri, API_TOKEN='unit-management-token'))
+                    api.session_store = self.app.session_store
+                    response = api.test_client().patch('/api/v1/user/' + EMAIL, json={'enabled': False},
+                                                       headers={'Authorization': 'Bearer unit-management-token'})
+                    self.assertEqual(response.status_code, 200, response.data)
+                elif channel == 'admin':
+                    admin = self.app.test_client()
+                    response = admin.post('/sso/login', data={
+                        'email': manager.email, 'pw': 'manager-password', 'submitAdmin': 'Sign in',
+                    })
+                    self.assertEqual(response.status_code, 302)
+                    path = '/admin/user/edit/' + EMAIL
+                    page = admin.get(path)
+                    self.assertEqual(page.status_code, 200)
+                    csrf = re.search(rb'name="csrf_token"[^>]*value="([^"]+)"', page.data)[1].decode()
+                    self.assertEqual(admin.post(path, data={'csrf_token': csrf, 'quota_bytes': '0'}).status_code, 302)
+                else:
+                    cli = self.app.test_cli_runner().invoke(args=['mailu', 'user-delete', EMAIL])
+                    self.assertEqual(cli.exit_code, 0, (cli.output, cli.exception))
+
+                models.db.session.expire_all()
+                self.assertFalse(self.user().enabled)
+                self.assertFalse(set(keys) & set(self.app.session_store.list()))
+                self.user().enabled = True
+                models.db.session.commit()
+                for client in (local, self.client):
+                    with self.app.app_context():
+                        self.assertEqual(client.get('/internal/auth/user').status_code, 403)
+
+    def test_legacy_authenticated_session_requires_sign_in(self):
+        config = self.app.session_config
+        legacy = config.gen_uid('') + config.gen_sid() + config.gen_created()
+        self.app.session_store.put(legacy, pickle.dumps({'_user_id': EMAIL, 'auth_origin': 'local'}))
+        self.client.set_cookie(self.app.config['SESSION_COOKIE_NAME'], legacy.decode())
+        self.assertEqual(self.client.get('/internal/auth/user').status_code, 403)
+        self.assertNotIn(legacy, self.app.session_store.list())
+
+    def test_mixed_case_rate_limits_and_device_cookie_share_buckets(self):
+        limiter = utils.limiter
+        ip = '198.51.100.2'
+        self.app.config['AUTH_RATELIMIT_USER'] = '1/hour'
+        with patch.object(limiter, 'is_subject_to_rate_limits', return_value=True):
+            limiter.rate_limit_user(EMAIL.upper(), ip, 'test-device', EMAIL, 'wrong-password')
+            self.assertTrue(limiter.should_rate_limit_user(EMAIL, ip, 'test-device', EMAIL.upper()))
+            self.assertFalse(limiter.should_rate_limit_user(EMAIL, ip))
+            limiter.rate_limit_user(EMAIL.upper(), ip, password='another-password')
+            self.assertTrue(limiter.should_rate_limit_user(EMAIL, ip))
+
+    def test_geoip_still_blocks_local_and_oidc_sign_in(self):
+        args = self.begin()
+        with patch.object(utils, 'is_suspicious_country_ip', return_value=True):
+            local = self.client.post('/sso/login', data={
+                'email': EMAIL, 'pw': 'local-password', 'submitAdmin': 'Sign in',
+            })
+            self.assertIn(b'rate-limit', local.data)
+            self.assertEqual(self.callback(args).location, '/sso/login')
+        self.assertEqual(self.client.get('/internal/auth/user').status_code, 403)
+
+    def test_invalid_localpart_is_rejected_by_model_and_trusted_proxy(self):
+        with self.assertRaises(ValueError):
+            models.User(domain=self.user().domain, localpart='bad/path')
+        self.app.config.update(PROXY_AUTH_WHITELIST=[ipaddress.ip_network('127.0.0.1/32')],
+                               PROXY_AUTH_CREATE=True)
+        header = self.app.config['PROXY_AUTH_HEADER']
+        response = self.client.get('/sso/login', headers={header: 'bad/path@example.org'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(models.User.query.count(), 1)
+
+    def test_srs_recipient_requires_the_full_hash(self):
+        original = 'sender@example.net'
+        encoded = SRS(self.app.srs_key, hash_length=4).forward(original, self.app.config['DOMAIN'])
+        self.assertTrue(_has_full_srs_hash(encoded))
+        response = self.client.get('/internal/postfix/recipient/map/' + encoded)
+        self.assertEqual(response.json, original)
+        self.assertFalse(_has_full_srs_hash('SRS0=abc=00=example.net=sender@example.org'))
 
     def test_local_verification_rate_limit_and_atomic_proof_consumption(self):
         from concurrent.futures import ThreadPoolExecutor

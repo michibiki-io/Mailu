@@ -12,7 +12,7 @@ import yaml
 from flask import current_app as app
 from flask.cli import FlaskGroup, with_appcontext
 
-from mailu import models
+from mailu import models, utils
 from mailu.schemas import MailuSchema, Logger, RenderJSON
 
 
@@ -411,11 +411,13 @@ def config_export(full=False, secrets=False, color=False, dns=False, output=None
 def user_delete(email, really=False):
     """disable or delete user"""
     if user := models.User.query.get(email):
+        uid = user.email
         if really:
             db.session.delete(user)
         else:
             user.enabled = False
         db.session.commit()
+        utils.MailuSessionExtension.prune_sessions(uid=uid)
 
 
 @mailu.command()
