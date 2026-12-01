@@ -441,8 +441,11 @@ class OidcTests(unittest.TestCase):
         models.db.session.commit()
         cookie_name = self.app.config['SESSION_COOKIE_NAME']
 
-        for channel in ('admin', 'api', 'cli'):
+        for channel in ('admin', 'api', 'cli', 'admin-self'):
             with self.subTest(channel=channel):
+                if channel == 'admin-self':
+                    self.user().global_admin = True
+                    models.db.session.commit()
                 self.client = self.app.test_client()
                 self.login()
                 local = self.app.test_client()
@@ -467,17 +470,23 @@ class OidcTests(unittest.TestCase):
                     response = api.test_client().patch('/api/v1/user/' + EMAIL, json={'enabled': False},
                                                        headers={'Authorization': 'Bearer unit-management-token'})
                     self.assertEqual(response.status_code, 200, response.data)
-                elif channel == 'admin':
-                    admin = self.app.test_client()
-                    response = admin.post('/sso/login', data={
-                        'email': manager.email, 'pw': 'manager-password', 'submitAdmin': 'Sign in',
-                    })
-                    self.assertEqual(response.status_code, 302)
+                elif channel in ('admin', 'admin-self'):
+                    if channel == 'admin-self':
+                        admin = local
+                    else:
+                        admin = self.app.test_client()
+                        response = admin.post('/sso/login', data={
+                            'email': manager.email, 'pw': 'manager-password', 'submitAdmin': 'Sign in',
+                        })
+                        self.assertEqual(response.status_code, 302)
                     path = '/admin/user/edit/' + EMAIL
-                    page = admin.get(path)
-                    self.assertEqual(page.status_code, 200)
-                    csrf = re.search(rb'name="csrf_token"[^>]*value="([^"]+)"', page.data)[1].decode()
-                    self.assertEqual(admin.post(path, data={'csrf_token': csrf, 'quota_bytes': '0'}).status_code, 302)
+                    with self.app.app_context():
+                        page = admin.get(path)
+                        self.assertEqual(page.status_code, 200)
+                        csrf = re.search(rb'name="csrf_token"[^>]*value="([^"]+)"', page.data)[1].decode()
+                    with self.app.app_context():
+                        response = admin.post(path, data={'csrf_token': csrf, 'quota_bytes': '0'})
+                    self.assertEqual(response.status_code, 302)
                 else:
                     cli = self.app.test_cli_runner().invoke(args=['mailu', 'user-delete', EMAIL])
                     self.assertEqual(cli.exit_code, 0, (cli.output, cli.exception))
@@ -485,6 +494,9 @@ class OidcTests(unittest.TestCase):
                 models.db.session.expire_all()
                 self.assertFalse(self.user().enabled)
                 self.assertFalse(set(keys) & set(self.app.session_store.list()))
+                if channel == 'admin-self':
+                    self.assertEqual(response.location, '/sso/login')
+                    self.assertIsNone(local.get_cookie(cookie_name))
                 self.user().enabled = True
                 models.db.session.commit()
                 for client in (local, self.client):
