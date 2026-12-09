@@ -197,6 +197,10 @@ class OidcTests(unittest.TestCase):
                 self.app.config['OIDC_PKCE_ENABLED'] = finished_enabled
                 self.assertEqual(self.callback(args).location, '/sso/login')
                 self.assertEqual(self.token_requests(), [])
+                expected_error = ('Authentication verification has expired' if problem == 'expired' else
+                                  'OIDC PKCE settings changed or verification is missing; start again')
+                with self.client.session_transaction() as session:
+                    self.assertEqual(session['_flashes'][-1], ('error', expected_error))
 
     def test_pkce_wrong_verifier_is_rejected_without_retry(self):
         self.app.config['OIDC_PKCE_ENABLED'] = True
