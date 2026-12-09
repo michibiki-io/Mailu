@@ -116,13 +116,21 @@ class OidcTests(unittest.TestCase):
         self.assertFalse(self.idp._matches_s256(authorization, {'code_verifier': ['a' * 43]}))
 
     def test_pkce_disabled_with_discovery_keeps_legacy_login_and_reauthentication(self):
-        self.assertIs(self.app.config['OIDC_PKCE_ENABLED'], False)
         self.idp.browser_pkce = False
-        self.login()
-        self.assertEqual(self.reauthenticate().location, '/admin/token/create')
-        with self.client.session_transaction() as session:
-            self.assertIn('oidc_proof', session)
-        self.assertEqual(len(self.token_requests()), 2)
+        for base in ('', '/apps/mailu'):
+            with self.subTest(base=base):
+                app = self.app
+                if base:
+                    with patch.dict(os.environ, WEB_BASE_PATH=base):
+                        app = create_app_from_config(self.config)
+                self.assertIs(app.config['OIDC_PKCE_ENABLED'], False)
+                client = app.test_client()
+                self.assertEqual(self.callback(self.begin(client, base), client, base).location, base + '/admin')
+                self.assertEqual(self.reauthenticate(client=client, base=base).location,
+                                 base + '/admin/token/create')
+                with client.session_transaction(base + '/') as session:
+                    self.assertIn('oidc_proof', session)
+        self.assertEqual(len(self.token_requests()), 4)
         self.assertTrue(all('code_verifier' not in form for form in self.token_requests()))
 
     def test_pkce_required_login_and_fresh_reauthentication_on_root_and_subpath(self):
@@ -440,6 +448,34 @@ class OidcTests(unittest.TestCase):
         self.app.config['OIDC_AUTH_CREATE'] = True; self.idp.email = 'new@unknown.test'
         self.assertEqual(self.callback(self.begin()).location, '/sso/login')
         self.assertIsNone(models.Domain.query.get('unknown.test'))
+
+    def test_oidc_provision_keeps_the_upstream_address_reservations(self):
+        domain = self.user().domain
+        models.db.session.add(models.Alias(domain=domain, localpart='existing-alias', destination=[EMAIL]))
+        models.db.session.add(models.User(domain=domain, localpart='collision-name', password='openid'))
+        models.db.session.commit()
+        self.app.config['OIDC_AUTH_CREATE'] = True
+        with patch.dict(os.environ, RECIPIENT_DELIMITER='+'):
+            for email in ('existing-alias@example.org', 'alice+tag@example.org', 'collision+name@example.org'):
+                with self.subTest(email=email):
+                    self.idp.email = email
+                    self.assertEqual(self.callback(self.begin()).location, '/sso/login')
+                    self.assertIsNone(models.User.get(email))
+                    with self.client.session_transaction() as session:
+                        self.assertNotIn('_user_id', session)
+
+    def test_microsoft_autodiscover_parses_valid_xml_and_refuses_dtds(self):
+        path = '/internal/autoconfig/microsoft'
+        payload = (f'<Autodiscover><Request><EMailAddress>{EMAIL}</EMailAddress>'
+                   '<AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/'
+                   'outlook/responseschema/2006a</AcceptableResponseSchema></Request></Autodiscover>')
+        response = self.client.post(path, data=payload, content_type='application/xml')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f'<LoginName>{EMAIL}</LoginName>'.encode(), response.data)
+        for invalid in ('<!DOCTYPE Autodiscover>' + payload, '<Autodiscover>'):
+            with self.subTest(invalid=invalid):
+                response = self.client.post(path, data=invalid, content_type='application/xml')
+                self.assertEqual(response.status_code, 400)
 
     def test_token_post_requires_local_password_or_fresh_one_use_proof(self):
         self.login(); csrf = self.csrf('/admin/token/create')

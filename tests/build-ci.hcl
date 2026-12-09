@@ -84,7 +84,14 @@ function "tag" {
 target "base" {
   inherits = ["defaults"]
   context = "core/base/"
+  target = "mailu-base"
   tags = tag("base")
+}
+
+target "rspamd-apks" {
+  inherits = ["defaults"]
+  context = "core/base/"
+  target = "rspamd-apks"
 }
 
 target "assets" {
@@ -145,6 +152,7 @@ target "antispam" {
   context = "core/rspamd/"
   contexts = {
     base = "docker-image://${DOCKER_ORG}/${DOCKER_PREFIX}base:${MAILU_VERSION}"
+    rspamd-apks = "target:rspamd-apks"
   }
   tags = tag("rspamd")
 }

@@ -60,6 +60,25 @@ class PublicationTest(unittest.TestCase):
         })
         self.assertNotIn("DISTRO", plan["target"]["base"]["args"])
 
+    @unittest.skipUnless(shutil.which("docker"), "Docker Buildx is required for Bake plan validation")
+    def test_bake_keeps_mailu_base_and_rspamd_apks_separate(self):
+        for bake_file in ("tests/build.hcl", "tests/build-ci.hcl"):
+            with self.subTest(bake_file=bake_file):
+                env = dict(os.environ, DOCKER_ORG="ghcr.io/fork", DOCKER_PREFIX="mailu-",
+                           MAILU_VERSION="2024.06-build-123", ARCH="linux/arm64")
+                plan = json.loads(subprocess.check_output(
+                    ["docker", "buildx", "bake", "-f", bake_file, "--print", "base", "antispam"],
+                    cwd=ROOT, env=env, text=True, stderr=subprocess.DEVNULL))["target"]
+                self.assertEqual(plan["base"]["target"], "mailu-base")
+                self.assertEqual(plan["rspamd-apks"]["target"], "rspamd-apks")
+                self.assertEqual(plan["rspamd-apks"]["context"].rstrip("/"), "core/base")
+                self.assertEqual(plan["rspamd-apks"]["platforms"], plan["antispam"]["platforms"])
+                self.assertEqual(plan["antispam"]["contexts"], {
+                    "base": ("target:base" if bake_file == "tests/build.hcl"
+                             else "docker-image://ghcr.io/fork/mailu-base:2024.06-build-123"),
+                    "rspamd-apks": "target:rspamd-apks",
+                })
+
 
 if __name__ == "__main__":
     unittest.main()

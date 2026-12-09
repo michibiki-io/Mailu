@@ -268,6 +268,8 @@ def _proxy():
     if not localpart or not desireddomain or '/' in localpart or '@' in desireddomain:
         flask.abort(400, 'Invalid proxy authentication email address')
     domain = models.Domain.query.get(desireddomain) or flask.abort(500, 'You don\'t exist. Go away! (domain=%s)' % desireddomain)
+    if domain.has_email(localpart):
+        flask.abort(409, 'This address conflicts with an existing address')
     if not domain.max_users == -1 and len(domain.users) >= domain.max_users:
         flask.current_app.logger.warning('Too many users for domain %s' % domain)
         return flask.abort(500, 'Too many users in (domain=%s)' % domain)

@@ -36,6 +36,8 @@ Visit the [Mailu website and documentation](https://mailu.io), try the [demo](ht
 
 Deploy the front, admin, and webmail images from the same [fork release](https://github.com/michibiki-io/Mailu/releases) with a single shared tag. Use the matching upstream Mailu version for the other Mailu images, including Postfix and the mailbox Dovecot.
 
+Starting with upstream Mailu 2024.06.77, Dovecot disables Sieve's `editheader` extension and the default filter no longer rewrites `Delivered-To`. If you use custom Sieve rules with `addheader` or `deleteheader`, update those rules before upgrading.
+
 | Service | Fork image |
 | --- | --- |
 | front | `ghcr.io/michibiki-io/mailu-nginx` |
@@ -94,6 +96,8 @@ Mailu は、Docker イメージで提供するメールサーバーです。
 
 front、admin、webmail には、同じ[フォークのリリース](https://github.com/michibiki-io/Mailu/releases)から同一タグのイメージを指定します。
 Postfix やメールボックス用 Dovecot など、ほかの Mailu イメージには対応する上流 Mailu のバージョンを指定します。
+
+上流 Mailu 2024.06.77 以降では、Dovecot の Sieve 拡張 `editheader` が無効になり、既定のフィルターは `Delivered-To` を書き換えません。カスタムルールで `addheader` や `deleteheader` を使っている場合は、更新前にルールを見直してください。
 
 | サービス | フォークのイメージ |
 | --- | --- |
