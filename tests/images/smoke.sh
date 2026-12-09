@@ -108,7 +108,8 @@ WEBMAIL=roundcube
 for WEB_BASE_PATH in '' /mailu; do
     "${compose[@]}" up -d --wait --wait-timeout 120
     if [[ -z $WEB_BASE_PATH ]]; then
-        exec_in -e MAILU_TEST_REDIS=redis://redis/14 admin python3 /oidc/test_sessions.py -v
+        exec_in -w /app -e MAILU_TEST_REDIS=redis://redis/14 admin \
+            python3 -m unittest discover -s /oidc -p test_sessions.py -v
     fi
     check_nginx front
     exec_in front doveconf -c /etc/dovecot/proxy.conf -n >/dev/null
