@@ -1,5 +1,8 @@
 """Deterministic OIDC responses for the Flask and container integration tests."""
+import base64
+import hashlib
 import json
+import re
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -32,6 +35,35 @@ class FakeIdP:
         self.missing_refresh = False
         self.introspection_claims = {}
         self.refresh_id_token = False
+        # None keeps the existing permissive fixture. False models a legacy client.
+        self.browser_pkce = None
+        self.authorization_codes = {}
+        self.issued_codes = 0
+
+    def authorize(self, args):
+        self.issued_codes += 1
+        code = f'test-authorization-code-{self.issued_codes}'
+        self.authorization_codes[code] = args
+        return code
+
+    @staticmethod
+    def _matches_s256(authorization, token):
+        verifiers = token.get('code_verifier', [])
+        if (authorization.get('code_challenge_method') != ['S256'] or len(verifiers) != 1
+                or not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}', verifiers[0])):
+            return False
+        digest = hashlib.sha256(verifiers[0].encode('ascii')).digest()
+        expected = base64.b64encode(digest, altchars=b'-_').decode('ascii').rstrip('=')
+        return authorization.get('code_challenge') == [expected]
+
+    def _valid_browser_exchange(self, authorization, args, headers):
+        if (not authorization or authorization.get('redirect_uri') != args.get('redirect_uri')
+                or headers.get('Authorization') != 'Basic bWFpbHU6c2VjcmV0' or 'client_secret' in args):
+            return False
+        if self.browser_pkce:
+            return self._matches_s256(authorization, args)
+        return ('code_challenge' not in authorization and 'code_challenge_method' not in authorization
+                and 'code_verifier' not in args)
 
     def request(self, method, url, **kwargs):
         path = urlsplit(url).path
@@ -50,14 +82,22 @@ class FakeIdP:
                     'subject_types_supported': ['public'], 'id_token_signing_alg_values_supported': ['RS256']}
             if self.introspection:
                 data['introspection_endpoint'] = self.issuer + '/introspect'
+            if self.browser_pkce is not None:
+                data['code_challenge_methods_supported'] = ['S256']
         elif path == '/jwks':
             data = {'keys': [self.key.serialize()]}
         elif path == '/token':
-            args = parse_qs(kwargs.get('data', ''))
+            args = parse_qs(kwargs.get('data', ''), keep_blank_values=True)
             grant = args.get('grant_type', [''])[0]
+            nonce = self.nonce
+            valid_browser_exchange = True
+            if grant == 'authorization_code' and self.browser_pkce is not None:
+                authorization = self.authorization_codes.pop(args.get('code', [''])[0], {})
+                valid_browser_exchange = self._valid_browser_exchange(authorization, args, kwargs.get('headers', {}))
+                nonce = authorization.get('nonce', [None])[0]
             if grant == 'password':
                 assert set(args.get('scope', [''])[0].split()) == {'openid','email','profile'}
-            if grant == 'password' and args.get('password') != ['idp-password']:
+            if not valid_browser_exchange or (grant == 'password' and args.get('password') != ['idp-password']):
                 response.status_code = 400
                 data = {'error': 'invalid_grant'}
             elif grant == 'refresh_token' and self.reject_refresh:
@@ -70,7 +110,7 @@ class FakeIdP:
                 if grant == 'authorization_code' or (grant == 'refresh_token' and self.refresh_id_token):
                     now = int(time.time())
                     claims = {'iss': self.issuer, 'aud': ['mailu'], 'sub': self.sub, 'iat': now,
-                              'exp': now + 300, 'nonce': self.nonce, 'auth_time': now}
+                              'exp': now + 300, 'nonce': nonce, 'auth_time': now}
                     claims.update(self.claims)
                     for key in self.omit:
                         claims.pop(key, None)

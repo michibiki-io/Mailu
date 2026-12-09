@@ -3,13 +3,16 @@
 Only discovery is cached on the application. Each exchange gets its own PyOIDC
 client; transactions and one-use credential proofs live in the session backend.
 """
+import base64
 import copy
+import hashlib
 import pickle
+import re
 import secrets
 import threading
 import time
 from contextlib import contextmanager
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 import flask
 import flask_login
@@ -51,8 +54,42 @@ def _http_request(self, url, method='GET', **kwargs):
     return response
 
 
+class _PkceTokenTransport:
+    """Add the verifier after PyOIDC serializes and logs the token request."""
+
+    def __init__(self, transport, endpoint, verifier):
+        self.transport = transport
+        self.endpoint = endpoint
+        self.verifier = verifier
+
+    def request(self, method, url, **kwargs):
+        if method == 'POST' and url == self.endpoint:
+            kwargs['data'] += '&' + urlencode({'code_verifier': self.verifier})
+            try:
+                response = self.transport.request(method, url, **kwargs)
+            except requests.RequestException:
+                # PyOIDC logs transport exceptions. Do not pass along request details.
+                raise Unavailable('Identity provider is temporarily unavailable') from None
+            # A token endpoint must not echo the verifier into PyOIDC's response logs.
+            if response.status_code < 500 and response.status_code != 429 and self.verifier in response.text:
+                raise OidcError('Identity provider returned unexpected PKCE data')
+            return response
+        return self.transport.request(method, url, **kwargs)
+
+
 class ProtocolClient(Client):
     http_request = _http_request
+
+    def redeem_code(self, state, code, redirect_uri, verifier):
+        transport = self.settings.requests_session
+        if verifier is not None:
+            self.settings.requests_session = _PkceTokenTransport(
+                transport or requests, self.token_endpoint, verifier)
+        try:
+            return self.do_access_token_request(state=state, request_args={
+                'code': code, 'redirect_uri': redirect_uri}, authn_method='client_secret_basic')
+        finally:
+            self.settings.requests_session = transport
 
 
 class PasswordClient(ExtensionClient):
@@ -68,7 +105,6 @@ def normalize_email(value):
     if not local or not domain or any(c.isspace() for c in value):
         raise OidcError('Identity provider did not return a valid email address')
     from mailu.ui.forms import LOCALPART_REGEX
-    import re
     if not re.fullmatch(LOCALPART_REGEX, local):
         raise OidcError('Identity provider did not return a valid email address')
     try:
@@ -168,11 +204,18 @@ class OidcClient:
         if operation and (proof := flask.session.pop('oidc_proof', None)):
             app.session_store.delete(proof)
         actor = flask.session.get('_user_id')
-        tx = _put('transaction', {'state': secrets.token_urlsafe(32), 'nonce': secrets.token_urlsafe(32),
+        transaction = {'state': secrets.token_urlsafe(32), 'nonce': secrets.token_urlsafe(32),
             'redirect_uri': self.redirect_uri(), 'destination': destination, 'operation': operation,
-            'actor': actor, 'target': target, 'started': time.time()}, TRANSACTION_TTL)
+            'actor': actor, 'target': target, 'started': time.time()}
+        if app.config['OIDC_PKCE_ENABLED']:
+            transaction['code_verifier'] = secrets.token_urlsafe(32)
+        tx = _put('transaction', transaction, TRANSACTION_TTL)
         args = {'client_id': client.client_id, 'response_type': ['code'], 'scope': ['openid', 'email', 'profile'],
                 'nonce': tx['nonce'], 'redirect_uri': tx['redirect_uri'], 'state': tx['state']}
+        if 'code_verifier' in tx:
+            digest = hashlib.sha256(tx['code_verifier'].encode('ascii')).digest()
+            args.update(code_challenge=base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii'),
+                        code_challenge_method='S256')
         if operation:
             args.update(prompt='login', max_age=0)
         return client.construct_AuthorizationRequest(request_args=args).request(client.authorization_endpoint)
@@ -187,12 +230,18 @@ class OidcClient:
             raise OidcError('OIDC login was cancelled or the response is invalid')
         if tx['operation'] and flask.session.get('_user_id') != tx['actor']:
             raise OidcError('The acting user changed during reauthentication')
+        pkce = app.config['OIDC_PKCE_ENABLED']
+        # Legacy transactions have the same shape as new transactions with PKCE off.
+        if pkce != ('code_verifier' in tx):
+            raise OidcError('OIDC PKCE settings changed or verification is missing; start again')
+        verifier = tx.pop('code_verifier', None)
+        if pkce and (not isinstance(verifier, str) or not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}', verifier)):
+            raise OidcError('OIDC PKCE verification is invalid; start again')
         client = self.client()
         try:
             client.state2nonce[tx['state']] = tx['nonce']
             client.parse_response(AuthorizationResponse, info=query, sformat='urlencoded')
-            response = client.do_access_token_request(state=tx['state'], request_args={
-                'code': values['code'][0], 'redirect_uri': tx['redirect_uri']}, authn_method='client_secret_basic')
+            response = client.redeem_code(tx['state'], values['code'][0], tx['redirect_uri'], verifier)
             self._require_token(response)
             identity = response.get('id_token')
             if not identity or not identity.get('sub') or not identity.get('nonce'):
