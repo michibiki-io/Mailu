@@ -85,6 +85,19 @@ jobs:
             --set admin.contexts.base=target:base
       - name: Test rendered configuration, webmail, OIDC and mail proxy
         run: bash tests/images/smoke.sh
+      - name: Build and verify the upstream Rspamd backport locally
+        if: github.event_name == 'pull_request'
+        run: |
+          docker buildx bake -f tests/build-ci.hcl --load --progress plain \
+            --set antispam.contexts.base=target:base antispam
+          image=mailu-test/mailu-rspamd:local
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "$ARCH"
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec '
+            packages=$(apk info -v)
+            for package in rspamd rspamd-client rspamd-libs; do
+              printf "%s\n" "$packages" | grep -Fx "$package-3.8.4-r1"
+            done
+          '
 
   oidc-regression:
     runs-on: ubuntu-latest

@@ -9,6 +9,7 @@ services:
     entrypoint: [python3, /test/admin.py]
     volumes:
       - .:/test:ro
+      - ../oidc:/oidc:ro
       - ${SMOKE_TLS_DIR:?}:/fixture-tls:ro
     depends_on:
       - redis
