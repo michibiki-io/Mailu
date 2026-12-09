@@ -57,6 +57,7 @@ DEFAULT_CONFIG = {
     'GEOIP_SUSPICIOUS_COUNTRY_CODES': '',
     # OpenID Connect settings
     'OIDC_ENABLED': False,
+    'OIDC_PKCE_ENABLED': False,
     'OIDC_AUTH_CREATE': False,
     'OIDC_PROVIDER_INFO_URL': 'https://localhost/info',
     'OIDC_CLIENT_ID': 'mailu',
@@ -172,8 +173,9 @@ class ConfigManager:
         if isinstance(ttl, bool) or not str(ttl).isdigit():
             raise ValueError('OIDC_INTROSPECTION_CACHE_TTL must be a nonnegative integer')
         self.config['OIDC_INTROSPECTION_CACHE_TTL'] = int(ttl)
-        if not isinstance(self.config['OIDC_AUTH_CREATE'], bool):
-            raise ValueError('OIDC_AUTH_CREATE must be true or false')
+        for flag in ('OIDC_AUTH_CREATE', 'OIDC_PKCE_ENABLED'):
+            if not isinstance(self.config[flag], bool):
+                raise ValueError(f'{flag} must be true or false')
         self.config['SESSION_TIMEOUT'] = int(self.config['SESSION_TIMEOUT'])
         self.config['SESSION_KEY_BITS'] = int(self.config['SESSION_KEY_BITS'])
         self.config['PERMANENT_SESSION_LIFETIME'] = int(self.config['PERMANENT_SESSION_LIFETIME'])

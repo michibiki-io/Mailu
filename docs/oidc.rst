@@ -9,6 +9,12 @@ Configuration
 -------------
 
 * ``OIDC_ENABLED`` (default ``false``): enable OIDC.
+* ``OIDC_PKCE_ENABLED`` (default ``false``): send S256 PKCE for browser login and
+  fresh reauthentication. Set ``true`` for a ZITADEL confidential client whose
+  ingress requires S256. The token exchange still uses ``client_secret_basic``.
+  With the setting unset or ``false``, existing Authelia clients keep the same
+  requests even if discovery advertises S256. The boolean also accepts
+  ``yes``/``no`` and rejects unrecognized values at startup.
 * ``OIDC_PROVIDER_INFO_URL``: the provider's issuer URL (default
   ``https://localhost/info`` is a placeholder; set your real issuer), for example
   ``https://keycloak.example.com/realms/mailu``. PyOIDC appends
@@ -138,6 +144,9 @@ target. They are consumed once on successful completion. Starting another
 verification replaces the pending one. Callback/proof consumption is atomic in
 Redis and does not depend on a particular worker's mutable grant dictionary.
 Cancellation, malformed callbacks and replay fail without automatic redirect loops.
+When PKCE is enabled, Mailu does not retry without it. If the setting changes
+while a sign-in is in progress, start a new sign-in. Transactions started before
+this feature was introduced are treated as having started with PKCE disabled.
 
 Logout
 ------
@@ -173,6 +182,11 @@ by this focused SQLite suite. Run without publishing images::
 `````````````````
 
 ``OIDC_ENABLED=true`` とクライアント ID・secret を設定する。
+``OIDC_PKCE_ENABLED`` の既定値は ``false``。既存の Authelia 配備では設定の変更は不要で、
+discovery に S256 があっても従来どおり PKCE を送信しない。
+S256 が必須の ZITADEL 配備では ``true`` を設定する。
+ブラウザーの通常ログインと再認証が対象で、トークン交換には引き続き
+``client_secret_basic`` を使う。``yes``・``no`` も受け付け、それ以外の不正な値は起動時に拒否する。
 ``OIDC_PROVIDER_INFO_URL`` は issuer URL とし、discovery の末尾は付けない。
 既定の ``https://localhost/info`` は仮の値なので、実際の issuer を指定する。
 ``OIDC_REDIRECT_HOST`` は公開ホスト名と任意のポート番号とし、scheme や path は付けない。
@@ -275,6 +289,9 @@ CSRF、パスワード品質、ローカルパスワードのレート制限は�
 セッション、ユーザー、操作目的、対象に紐付け、成功した操作に一度だけ使う。
 並列 callback の消費は Redis 上で原子的に行い、worker 固有の grant 辞書に依存しない。
 取消・不正応答・再送は、500 や自動再認証ループにせず拒否する。
+PKCE を有効にした場合、PKCE なしでは再試行しない。
+認証の途中で設定を切り替えた場合は、その認証をやり直す。
+導入前に開始した認証は、PKCE 無効で開始したものとして扱う。
 
 ログアウトと検証
 ````````````````

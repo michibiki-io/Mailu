@@ -2,6 +2,7 @@
 import importlib.metadata
 import io
 import ipaddress
+import json
 import os
 import pickle
 import re
@@ -62,25 +63,29 @@ class OidcTests(unittest.TestCase):
     def user(self):
         return models.User.get(EMAIL)
 
-    def begin(self, client=None):
+    def begin(self, client=None, base=''):
         client = client or self.client
-        response = client.get('/sso/oidc/start')
+        response = client.get(base + '/sso/oidc/start')
         self.assertEqual(response.status_code, 302)
         args = parse_qs(urlsplit(response.location).query)
         self.assertIn('state', args, response.location)
         self.idp.nonce = args['nonce'][0]
         return args
 
-    def callback(self, args, client=None, **changes):
-        return (client or self.client).get('/sso/login/oidc?' + urlencode({'code': 'valid-code', 'state': args['state'][0], **changes}))
+    def callback(self, args, client=None, base='', **changes):
+        code = changes.pop('code', None)
+        if code is None:
+            code = 'valid-code' if self.idp.browser_pkce is None else self.idp.authorize(args)
+        return (client or self.client).get(
+            base + '/sso/login/oidc', query_string={'code': code, 'state': args['state'][0], **changes})
 
     def login(self):
         response = self.callback(self.begin())
         self.assertEqual(response.location, '/admin')
         return response
 
-    def csrf(self, path):
-        response = self.client.get(path)
+    def csrf(self, path, client=None):
+        response = (client or self.client).get(path)
         self.assertEqual(response.status_code, 200, response.data[:500])
         match = re.search(rb'name="csrf_token"[^>]*value="([^"]+)"', response.data)
         self.assertIsNotNone(match, response.data[:1000])
@@ -89,14 +94,159 @@ class OidcTests(unittest.TestCase):
     def passwordless(self):
         self.user().password = 'openid'; models.db.session.commit()
 
-    def reauthenticate(self, operation='token', target=EMAIL):
-        path = '/sso/oidc/reauthenticate?' + urlencode({'operation': operation, 'target': target})
-        csrf = self.csrf(path)
-        response = self.client.post(path, data={'csrf_token': csrf})
+    def reauthenticate(self, operation='token', target=EMAIL, client=None, base=''):
+        client = client or self.client
+        path = base + '/sso/oidc/reauthenticate?' + urlencode({'operation': operation, 'target': target})
+        csrf = self.csrf(path, client)
+        response = client.post(path, data={'csrf_token': csrf})
+        self.assertEqual(response.status_code, 302)
         args = parse_qs(urlsplit(response.location).query)
         self.assertEqual(args['prompt'], ['login']); self.assertEqual(args['max_age'], ['0'])
         self.idp.nonce = args['nonce'][0]
-        return self.callback(args)
+        return self.callback(args, client, base)
+
+    def token_requests(self):
+        return [parse_qs(kwargs['data']) for path, kwargs in self.idp.calls if path == '/token']
+
+    def test_pkce_fake_idp_rfc7636_vector(self):
+        authorization = {'code_challenge_method': ['S256'],
+                         'code_challenge': ['E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM']}
+        token = {'code_verifier': ['dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk']}
+        self.assertTrue(self.idp._matches_s256(authorization, token))
+        self.assertFalse(self.idp._matches_s256(authorization, {'code_verifier': ['a' * 43]}))
+
+    def test_pkce_disabled_with_discovery_keeps_legacy_login_and_reauthentication(self):
+        self.assertIs(self.app.config['OIDC_PKCE_ENABLED'], False)
+        self.idp.browser_pkce = False
+        self.login()
+        self.assertEqual(self.reauthenticate().location, '/admin/token/create')
+        with self.client.session_transaction() as session:
+            self.assertIn('oidc_proof', session)
+        self.assertEqual(len(self.token_requests()), 2)
+        self.assertTrue(all('code_verifier' not in form for form in self.token_requests()))
+
+    def test_pkce_required_login_and_fresh_reauthentication_on_root_and_subpath(self):
+        self.idp.browser_pkce = True
+        verifiers = []
+        for base in ('', '/apps/mailu'):
+            with self.subTest(base=base):
+                if base:
+                    self.config.overrides['OIDC_PKCE_ENABLED'] = True
+                    with patch.dict(os.environ, WEB_BASE_PATH=base):
+                        app = create_app_from_config(self.config)
+                else:
+                    app = self.app
+                    app.config['OIDC_PKCE_ENABLED'] = True
+                client = app.test_client()
+                before = len(self.token_requests())
+                with self.assertLogs(level='DEBUG') as logs:
+                    start = client.get(base + '/sso/oidc/start')
+                    auth = parse_qs(urlsplit(start.location).query)
+                    self.assertEqual(auth['code_challenge_method'], ['S256'])
+                    self.assertNotIn('code_verifier', auth)
+                    with client.session_transaction(base + '/') as session:
+                        tx = pickle.loads(app.session_store.get(session['oidc_transaction']))
+                        self.assertNotIn(tx['code_verifier'], repr(dict(session)))
+                    self.assertNotIn(tx['code_verifier'], str(start.headers))
+                    self.assertEqual(self.callback(auth, client, base).location, base + '/admin')
+                    self.assertEqual(self.reauthenticate(client=client, base=base).location,
+                                     base + '/admin/token/create')
+                with client.session_transaction(base + '/') as session:
+                    self.assertIn('oidc_proof', session)
+                exchanges = self.token_requests()[before:]
+                self.assertEqual(len(exchanges), 2)
+                self.assertEqual(sum('<do_access_token> URL:' in line for line in logs.output), 2)
+                for form in exchanges:
+                    self.assertEqual(form['redirect_uri'], ['https://mail.example.org' + base + '/sso/login/oidc'])
+                    verifier, = form['code_verifier']
+                    self.assertNotIn(verifier, '\n'.join(logs.output))
+                    self.assertRegex(verifier, r'^[A-Za-z0-9._~-]{43,128}$')
+                    verifiers.append(verifier)
+        self.assertEqual(len(set(verifiers)), 4)
+
+    def test_pkce_callback_rejects_wrong_state_session_nonce_and_replay(self):
+        self.app.config['OIDC_PKCE_ENABLED'] = True
+        self.idp.browser_pkce = True
+        args = self.begin()
+        code = self.idp.authorize(args)
+        self.assertEqual(self.callback(args, code=code, state='wrong').location, '/sso/login')
+        self.assertEqual(self.callback(args, self.app.test_client(), code=code).location, '/sso/login')
+        self.assertEqual(self.token_requests(), [])
+        self.idp.claims['nonce'] = 'wrong'
+        self.assertEqual(self.callback(args, code=code).location, '/sso/login')
+        self.assertEqual(self.callback(args, code=code).location, '/sso/login')
+        self.assertEqual(len(self.token_requests()), 1)
+        self.idp.claims.clear()
+        self.login()
+
+    def test_pkce_callback_rejects_missing_expired_or_changed_settings_before_exchange(self):
+        self.idp.browser_pkce = True
+        for started_enabled, finished_enabled, problem in (
+                (True, True, 'missing'), (True, True, 'expired'), (True, False, None), (False, True, None)):
+            with self.subTest(started=started_enabled, finished=finished_enabled, problem=problem):
+                self.app.config['OIDC_PKCE_ENABLED'] = started_enabled
+                args = self.begin()
+                with self.client.session_transaction() as session:
+                    key = session['oidc_transaction']
+                tx = pickle.loads(self.app.session_store.get(key))
+                if problem == 'missing':
+                    tx.pop('code_verifier')
+                elif problem == 'expired':
+                    tx['until'] = 0
+                self.app.session_store.put(key, pickle.dumps(tx), oidc.TRANSACTION_TTL)
+                self.app.config['OIDC_PKCE_ENABLED'] = finished_enabled
+                self.assertEqual(self.callback(args).location, '/sso/login')
+                self.assertEqual(self.token_requests(), [])
+                expected_error = ('Authentication verification has expired' if problem == 'expired' else
+                                  'OIDC PKCE settings changed or verification is missing; start again')
+                with self.client.session_transaction() as session:
+                    self.assertEqual(session['_flashes'][-1], ('error', expected_error))
+
+    def test_pkce_wrong_verifier_is_rejected_without_retry(self):
+        self.app.config['OIDC_PKCE_ENABLED'] = True
+        self.idp.browser_pkce = True
+        args = self.begin()
+        code = self.idp.authorize({**args, 'code_challenge': ['A' * 43]})
+        send = self.idp.request
+
+        def reflect_verifier(method, url, **kwargs):
+            response = send(method, url, **kwargs)
+            if urlsplit(url).path == '/token':
+                self.assertEqual(response.status_code, 400)
+                verifier, = parse_qs(kwargs['data'])['code_verifier']
+                response._content = json.dumps({'error': 'invalid_grant', 'error_description': verifier}).encode()
+            return response
+
+        with patch.object(self.idp, 'request', reflect_verifier), self.assertLogs(level='DEBUG') as logs:
+            self.assertEqual(self.callback(args, code=code).location, '/sso/login')
+        self.assertEqual(len(self.token_requests()), 1)
+        verifier, = self.token_requests()[0]['code_verifier']
+        self.assertNotIn(verifier, '\n'.join(logs.output))
+        self.assertEqual(self.callback(args, code=code).location, '/sso/login')
+        self.assertEqual(len(self.token_requests()), 1)
+
+    def test_pkce_valid_verifier_does_not_bypass_reauthentication_freshness_or_actor(self):
+        self.app.config['OIDC_PKCE_ENABLED'] = True
+        self.idp.browser_pkce = True
+        self.login()
+        for claims, omit, email in (({'auth_time': 0}, set(), EMAIL), ({}, {'auth_time'}, EMAIL),
+                                    ({}, set(), 'someone-else@example.org')):
+            with self.subTest(claims=claims, omit=omit, email=email):
+                self.idp.claims, self.idp.omit, self.idp.email = claims, omit, email
+                self.assertEqual(self.reauthenticate().location, '/sso/login')
+                with self.client.session_transaction() as session:
+                    self.assertNotIn('oidc_proof', session)
+
+    def test_pkce_boolean_environment(self):
+        for value, expected in (('false', False), ('NO', False), ('TRUE', True), ('yes', True)):
+            with self.subTest(value=value), patch.dict(os.environ, OIDC_PKCE_ENABLED=value):
+                application = flask.Flask(__name__)
+                configuration.ConfigManager().init_app(application)
+                self.assertIs(application.config['OIDC_PKCE_ENABLED'], expected)
+        for value in ('0', '1', 'off', ''):
+            with self.subTest(value=value), patch.dict(os.environ, OIDC_PKCE_ENABLED=value):
+                with self.assertRaisesRegex(ValueError, 'OIDC_PKCE_ENABLED must be true or false'):
+                    configuration.ConfigManager().init_app(flask.Flask(__name__))
 
     def test_library_version_and_pins(self):
         self.assertEqual(importlib.metadata.version('oic'), '1.7.0')
