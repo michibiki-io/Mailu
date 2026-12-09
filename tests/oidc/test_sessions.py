@@ -51,7 +51,18 @@ class SessionStoreTest(unittest.TestCase):
                     self.store.get(key)
                 self.assertNotIn('_user_id', MailuSession(key, self.app))
 
-    def test_existing_update_preserves_ttl_and_atomic_take(self):
+    def test_delayed_save_updates_live_session_without_rotating_key(self):
+        original = self.new_session(_user_id='alice@example.org', language='en')
+        key = original.sid
+        late = MailuSession(key, self.app)
+        self.assertEqual(late['language'], 'en')
+
+        late['language'] = 'fr'
+        self.assertFalse(late.save())
+        self.assertEqual(late.sid, key)
+        self.assertEqual(MailuSession(key, self.app)['language'], 'fr')
+
+    def test_existing_update_refreshes_ttl_and_atomic_take(self):
         key = ('oidc-test-' + secrets.token_hex(16)).encode()
         self.addCleanup(self.store.delete, key)
         self.store.put(key, b'before', ttl=60)
