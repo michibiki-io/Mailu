@@ -58,6 +58,9 @@ $config['managesieve_mbox_encoding'] = 'UTF8';
 $config['product_name'] = 'Mailu Webmail';
 {%- if ADMIN and WEB_ADMIN %}
 $config['support_url'] = '{{ "" if WEB_BASE_PATH else "../.." }}{{ WEB_ADMIN }}';
+{# Roundcube rewrites leading-slash links as skin assets. Use the inbox directory as the base. #}
+{%- set webmail_dir = (WEB_WEBMAIL or '/webmail').strip('/') %}
+$config['mailu_admin_url'] = '{{ "../" * (webmail_dir.split('/') | length) if webmail_dir else "./" }}{{ WEB_ADMIN.lstrip('/') }}';
 {%- endif %}
 $config['plugins'] = array({{ PLUGINS }});
 
