@@ -1,8 +1,10 @@
 """Verify the proxy and Webmail configuration at the same mount."""
 import os
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
+from urllib.parse import urljoin
 
 from jinja2 import Environment, FileSystemLoader
 from socrate import web
@@ -63,7 +65,7 @@ class WebPathTest(unittest.TestCase):
         config = self.config(prefix, WEB_WEBMAIL='/team/inbox')
         roundcube = TEMPLATES.get_template('roundcube.php').render(config)
         self.assertIn(f"$config['request_path'] = '{prefix}/team/inbox';", roundcube)
-        self.assertIn(f"'{prefix}/admin'", roundcube)
+        self.assertIn(f"$config['support_url'] = '{prefix}/admin';", roundcube)
         self.assertIn(f"'{prefix}/sso/logout'", roundcube)
         config['WEBMAIL'] = 'snappymail'
         snappy = TEMPLATES.get_template('snappymail.ini').render(config)
@@ -73,3 +75,26 @@ class WebPathTest(unittest.TestCase):
             config['WEBMAIL'] = app
             fastcgi = TEMPLATES.get_template('webmail.conf').render(config)
             self.assertIn(f'SCRIPT_NAME {prefix}/team/inbox$fastcgi_script_name;', fastcgi)
+
+    def test_roundcube_mailu_button_targets_the_configured_admin(self):
+        template = TEMPLATES.get_template('roundcube.php')
+        origin = 'https://mail.example.org'
+        for base, webmail, admin in (
+            ('', '/webmail', '/admin'),
+            ('', '/team/inbox', '/settings'),
+            ('/services/mailu', '/team/inbox', '/settings'),
+            ('/services/mailu', '/', '/settings'),
+        ):
+            with self.subTest(base=base, webmail=webmail, admin=admin):
+                config = self.config(base, WEB_WEBMAIL=webmail, WEB_ADMIN=admin)
+                rendered = template.render(config)
+                match = re.search(r"\$config\['mailu_admin_url'\] = '([^']+)';", rendered)
+                self.assertIsNotNone(match)
+                href = match[1]
+                self.assertFalse(href.startswith('/'), 'Roundcube rewrites leading-slash links')
+                inbox = origin + config['WEB_WEBMAIL'].rstrip('/') + '/index.php'
+                self.assertEqual(urljoin(inbox, href), origin + base + admin)
+                self.assertIn("$config['show_mailu_button'] = true;", rendered)
+        disabled = template.render(self.config('/services/mailu', ADMIN=False))
+        self.assertIn("$config['show_mailu_button'] = false;", disabled)
+        self.assertNotIn("$config['mailu_admin_url']", disabled)

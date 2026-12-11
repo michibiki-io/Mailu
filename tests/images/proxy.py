@@ -1,13 +1,15 @@
 """Use normal mail clients and a cookie-aware HTTPS client on the test network."""
+from html.parser import HTMLParser
 import imaplib
 import os
 from pathlib import Path
+import re
 import socket
 import smtplib
 import ssl
 import subprocess
 import tempfile
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import requests
 
@@ -15,8 +17,21 @@ HOST = "mail.example.org"
 ORIGIN = "https://" + HOST
 EMAIL = "alice@example.org"
 PREFIX = os.environ["WEB_BASE_PATH"]
-MAILBOX = PREFIX + "/webmail/"
+ADMIN_ENABLED = os.environ["ADMIN"] == "true"
+ADMIN_PATH = PREFIX + os.environ["WEB_ADMIN"]
+MAILBOX = PREFIX + os.environ["WEB_WEBMAIL"].rstrip("/") + "/"
 CA = "/certs/cert.pem"
+
+
+class MailuLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.hrefs = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and "button-mailu" in attrs.get("class", "").split():
+            self.hrefs.append(attrs.get("href"))
 
 
 def mail():
@@ -74,21 +89,41 @@ def web():
         assert completed.headers["Location"] == ORIGIN + MAILBOX, completed.headers
         assert any(cookie.secure and cookie.path == (PREFIX or "/") and cookie.name == "session"
                    for cookie in browser.cookies), browser.cookies
-        get(PREFIX + "/admin/user/settings", 200)
         get(PREFIX + "/static/mailu.png", 200)
 
         sso = get(MAILBOX, 302).headers["Location"]
         assert sso == "sso.php", sso
         index = get(MAILBOX + sso, 302).headers["Location"]
         assert index == "index.php", index
-        assert "Mailu Webmail" in get(MAILBOX + index, 200).text
+        inbox = get(MAILBOX + index, 200)
+        assert "Mailu Webmail" in inbox.text
         assert any(cookie.name == "roundcube_sessauth" for cookie in browser.cookies), browser.cookies
+        links = MailuLinks()
+        links.feed(inbox.text)
+        if not ADMIN_ENABLED:
+            assert not links.hrefs, links.hrefs
+            print("Roundcube Mailu button hidden with ADMIN=false")
+            return
+
+        assert links.hrefs and all(links.hrefs), links.hrefs
+        destinations = {urljoin(inbox.url, href) for href in links.hrefs}
+        assert destinations == {ORIGIN + ADMIN_PATH}, destinations
+        settings = browser.get(destinations.pop(), timeout=10)
+        assert settings.status_code == 200, settings.status_code
+        assert settings.url == ORIGIN + ADMIN_PATH + "/user/settings", settings.url
         get("https://idp:8443/checked", 200)
-        logout = get(PREFIX + "/sso/logout", 302)
+        # Send the same task and request token as Roundcube's logout button.
+        token = re.search(r'"request_token"\s*:\s*"([^"]+)"', inbox.text)
+        assert token is not None, "Roundcube did not emit a logout request token"
+        roundcube_logout = get(MAILBOX, 302, params={"_task": "logout", "_token": token[1]})
+        logout_url = roundcube_logout.headers["Location"]
+        assert logout_url == PREFIX + "/sso/logout", logout_url
+        logout = get(logout_url, 302)
         assert urlsplit(logout.headers["Location"]).path == PREFIX + "/sso/login", logout.headers
-        get(MAILBOX, 302)
+        signed_out = get(MAILBOX, 302).headers["Location"]
+        assert urlsplit(signed_out).path == PREFIX + "/sso/login", signed_out
         get("/internal/auth/user", 404)
-    print(f"HTTP/1.1 OIDC callback, Cookie Path, introspection, Roundcube SSO and logout passed at {PREFIX or '/'}")
+    print(f"HTTP/1.1 OIDC, Roundcube SSO, Mailu button and logout passed at {PREFIX or '/'}")
 
 
 def web_http2():
@@ -114,7 +149,7 @@ def web_http2():
         assert "OpenID Connect" in response_body.read_text()
         request(login, 302, "--data-urlencode", f"email={EMAIL}", "--data-urlencode",
                 "pw=fixture-only-password", "--data-urlencode", "submitAdmin=Sign in")
-        request(PREFIX + "/admin/user/settings", 200)
+        request(ADMIN_PATH + "/user/settings", 200)
         sso = request(MAILBOX, 302)
         assert urlsplit(sso).path == MAILBOX + "sso.php", sso
         index = request(MAILBOX + "sso.php", 302)
@@ -128,6 +163,8 @@ def web_http2():
 
 
 if __name__ == "__main__":
-    mail()
+    if ADMIN_ENABLED:
+        mail()
     web()
-    web_http2()
+    if ADMIN_ENABLED:
+        web_http2()

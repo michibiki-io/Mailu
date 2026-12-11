@@ -103,9 +103,16 @@ check_webmail() {
     exec_in webmail rm "$document_root/mailu-ci.php"
 }
 
-export WEB_BASE_PATH WEBMAIL
+export ADMIN WEB_ADMIN WEB_BASE_PATH WEB_WEBMAIL WEBMAIL
+ADMIN=true
 WEBMAIL=roundcube
 for WEB_BASE_PATH in '' /mailu; do
+    WEB_ADMIN=/admin
+    WEB_WEBMAIL=/webmail
+    if [[ -n $WEB_BASE_PATH ]]; then
+        WEB_ADMIN=/settings
+        WEB_WEBMAIL=/team/inbox
+    fi
     "${compose[@]}" up -d --wait --wait-timeout 120
     if [[ -z $WEB_BASE_PATH ]]; then
         exec_in -w /app -e MAILU_TEST_REDIS=redis://redis/14 admin \
@@ -121,6 +128,14 @@ for WEB_BASE_PATH in '' /mailu; do
 done
 
 WEB_BASE_PATH=
+WEB_ADMIN=/admin
+WEB_WEBMAIL=/webmail
+ADMIN=false
+"${compose[@]}" up -d --wait --wait-timeout 120 webmail admin imap
+exec_in front python3 /test/proxy.py
+"${compose[@]}" down -v
+
+ADMIN=true
 WEBMAIL=snappymail
 "${compose[@]}" up -d --wait --wait-timeout 120 webmail
 check_webmail /var/www/snappymail

@@ -25,7 +25,7 @@ class mailu extends rcube_plugin
       $this->include_stylesheet($this->local_skin_path() . '/mailu.css');
       $this->add_button([
           'type'       => 'link',
-          'href'       => $rcmail->config->get('support_url'),
+          'href'       => $rcmail->config->get('mailu_admin_url'),
           'class'      => 'button-mailu',
           'label'      => 'mailu.mailu',
           'tabindex'   => '0',
