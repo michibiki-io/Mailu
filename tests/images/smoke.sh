@@ -139,10 +139,10 @@ ADMIN=true
 WEBMAIL=snappymail
 "${compose[@]}" up -d --wait --wait-timeout 120 webmail
 check_webmail /var/www/snappymail
-exec_in webmail sh -ec 'test "$(printf "%s\n" /var/www/snappymail/snappymail/v/*/)" = /var/www/snappymail/snappymail/v/3.1.4/'
+exec_in webmail sh -ec 'test "$(printf "%s\n" /var/www/snappymail/snappymail/v/*/)" = /var/www/snappymail/snappymail/v/3.3.1/'
 headers=$(exec_in webmail curl -fsS -D - -o /dev/null \
     -H 'Host: mail.example.org' http://127.0.0.1/ | tr -d '\r')
 grep -q '^HTTP/1\.1 302 ' <<< "$headers"
 grep -qi '^Server: SnappyMail$' <<< "$headers"
 grep -qi '^Location: /webmail/sso\.php$' <<< "$headers"
-echo "SnappyMail 3.1.4 redirected to SSO through NGINX and FPM"
+echo "SnappyMail 3.3.1 redirected to SSO through NGINX and FPM"
