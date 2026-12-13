@@ -76,7 +76,11 @@ def web():
         login = get(MAILBOX, 302).headers["Location"]
         assert urlsplit(login).path == PREFIX + "/sso/login", login
         assert parse_qs(urlsplit(login).query)["url"] == [MAILBOX], login
-        assert "OpenID Connect" in get(login, 200).text
+        login_page = get(login, 200).text
+        assert "OpenID Connect" in login_page
+        login_script = PREFIX + "/static/sso-login.js"
+        assert f'src="{login_script}"' in login_page
+        get(login_script, 200)
 
         authorization = get(PREFIX + "/sso/oidc/start", 302, params={"url": MAILBOX})
         provider = authorization.headers["Location"]
