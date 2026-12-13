@@ -82,7 +82,7 @@ def web():
         assert f'src="{login_script}"' in login_page
         get(login_script, 200)
 
-        authorization = get(PREFIX + "/sso/oidc/start", 302, params={"url": MAILBOX})
+        authorization = get(PREFIX + "/sso/oidc/start", 302)
         provider = authorization.headers["Location"]
         assert urlsplit(provider).netloc == "idp:8443", provider
         assert parse_qs(urlsplit(provider).query)["redirect_uri"] == [
@@ -90,7 +90,9 @@ def web():
         ], provider
         callback = get(provider, 302).headers["Location"]
         completed = get(callback, 302)
-        assert completed.headers["Location"] == ORIGIN + MAILBOX, completed.headers
+        webmail_location = completed.headers["Location"]
+        assert webmail_location == MAILBOX.rstrip("/"), completed.headers
+        assert get(webmail_location, 301).headers["Location"] == MAILBOX
         assert any(cookie.secure and cookie.path == (PREFIX or "/") and cookie.name == "session"
                    for cookie in browser.cookies), browser.cookies
         get(PREFIX + "/static/mailu.png", 200)
