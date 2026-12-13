@@ -29,6 +29,10 @@ msgstr "パスワード"
 msgid "Sign in"
 msgstr "ログイン"
 
+#: mailu/sso/templates/form_sso.html:24
+msgid "Signing in…"
+msgstr "ログイン中…"
+
 #: mailu/sso/templates/base_sso.html:8 mailu/ui/templates/base.html:8
 msgid "Admin page for"
 msgstr ""

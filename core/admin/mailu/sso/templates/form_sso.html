@@ -1,15 +1,28 @@
 {%- extends "base_sso.html" %}
 
+{%- macro login_spinner() %}
+<i class="fas fa-spinner fa-spin d-none mr-1" aria-hidden="true"></i>
+{%- endmacro %}
+
 {%- block content %}
 {%- call macros.card() %}
-<form class="form" method="post" role="form">
-  {{ form.hidden_tag() }}
-  {{ macros.form_field(form.email) }}
-  {{ macros.form_field(form.pw) }}
-  {{ macros.form_fields(fields, label=False, class="btn btn-default") }}
-</form>
-{% if oidc_enabled %}
-  <a href="{{ oidc_redirect_url }}" class="btn btn-primary">{{ config["OIDC_BUTTON_NAME"] }}</a>
-{% endif %}
+<div id="login-controls">
+  <form class="form" method="post" role="form">
+    {{ form.hidden_tag() }}
+    {{ macros.form_field(form.email) }}
+    {{ macros.form_field(form.pw) }}
+    <div class="form-group">
+      {% for field in fields[0] %}
+      <button type="submit" class="btn btn-default" id="{{ field.id }}" name="{{ field.name }}"
+              value="{{ field.label.text }}" data-login-control>{{ login_spinner() }}{{ field.label.text }}</button>
+      {% endfor %}
+    </div>
+  </form>
+  {% if oidc_enabled %}
+    <a id="oidc-login" href="{{ oidc_redirect_url }}" class="btn btn-primary" data-login-control>{{ login_spinner() }}{{ config["OIDC_BUTTON_NAME"] }}</a>
+  {% endif %}
+  <span class="sr-only" role="status" data-pending-message="{% trans %}Signing in…{% endtrans %}"></span>
+</div>
+<script defer src="{{ url_for('static', filename='sso-login.js') }}"></script>
 {%- endcall %}
 {%- endblock %}
