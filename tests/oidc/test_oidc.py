@@ -63,9 +63,9 @@ class OidcTests(unittest.TestCase):
     def user(self):
         return models.User.get(EMAIL)
 
-    def begin(self, client=None, base=''):
+    def begin(self, client=None, base='', **query):
         client = client or self.client
-        response = client.get(base + '/sso/oidc/start')
+        response = client.get(base + '/sso/oidc/start', query_string=query)
         self.assertEqual(response.status_code, 302)
         args = parse_qs(urlsplit(response.location).query)
         self.assertIn('state', args, response.location)
@@ -260,6 +260,26 @@ class OidcTests(unittest.TestCase):
         self.assertEqual(importlib.metadata.version('oic'), '1.7.0')
         for path in ['/tests/dependencies/requirements-prod.txt', '/tests/dependencies/requirements-dev.txt', '/tests/oidc/requirements.txt']:
             self.assertIn('oic==1.7.0', Path(path).read_text().splitlines())
+
+    def test_oidc_login_uses_configured_webmail_or_admin_fallback(self):
+        self.config.overrides.update(WEB_ADMIN='/settings', WEB_WEBMAIL='/inbox')
+        for base in ('', '/apps/mailu'):
+            with patch.dict(os.environ, WEB_BASE_PATH=base):
+                app = create_app_from_config(self.config)
+            admin_page = '/settings/client'
+            for webmail, query, destination in (
+                    ('roundcube', {}, base + '/inbox'),
+                    ('snappymail', {'url': ''}, base + '/inbox'),
+                    ('roundcube', {'url': base + admin_page}, 'http://localhost' + base + admin_page),
+                    ('roundcube', {'url': 'https://external.example/'}, base + '/inbox'),
+                    ('none', {}, base + '/settings'),
+                    ('NONE', {}, base + '/settings')):
+                with self.subTest(base=base, webmail=webmail, query=query):
+                    app.config['WEBMAIL'] = webmail
+                    client = app.test_client()
+                    response = self.callback(self.begin(client, base, **query), client, base)
+                    self.assertEqual(response.status_code, 302)
+                    self.assertEqual(response.location, destination)
 
     def test_subpath_routes_local_and_oidc_login(self):
         self.config.overrides.update(WEB_ADMIN='/settings', WEB_WEBMAIL='/inbox',
@@ -566,13 +586,14 @@ class OidcTests(unittest.TestCase):
         self.assertEqual(other.get('/internal/auth/user').status_code,200)
 
     def test_forced_password_post_cannot_bypass_fresh_verification(self):
+        self.app.config['WEBMAIL'] = 'roundcube'
         self.user().change_pw_next_login=True;models.db.session.commit()
         response=self.callback(self.begin());self.assertEqual(response.location,'/sso/pw_change')
         self.passwordless();csrf=self.csrf('/sso/pw_change')
         data={'csrf_token':csrf,'pw':'initial-password','pw2':'initial-password'}
         self.client.post('/sso/pw_change',data=data);self.assertFalse(self.user().has_local_password)
         self.reauthenticate('forced_password');data['csrf_token']=self.csrf('/sso/pw_change')
-        self.assertEqual(self.client.post('/sso/pw_change',data=data).location,'/admin')
+        self.assertEqual(self.client.post('/sso/pw_change',data=data).location,'/webmail')
         self.assertTrue(self.user().check_password_internal('initial-password'))
         self.assertFalse(self.user().change_pw_next_login)
 

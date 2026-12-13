@@ -82,7 +82,9 @@ def login():
 @sso.route('/oidc/start')
 def oidc_start():
     try:
-        return redirect(utils.oidc_client.begin(_has_usable_redirect() or app.config['WEB_ADMIN']))
+        webmail_enabled = str(app.config['WEBMAIL']).upper() != 'NONE'
+        default_path = app.config['WEB_WEBMAIL' if webmail_enabled else 'WEB_ADMIN']
+        return redirect(utils.oidc_client.begin(_has_usable_redirect() or default_path))
     except oidc.OidcError as exc:
         models.db.session.rollback()
         app.logger.info('OIDC authentication refused: %s', exc)
