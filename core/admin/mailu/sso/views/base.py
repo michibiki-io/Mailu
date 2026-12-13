@@ -133,9 +133,12 @@ def login_oidc():
             user = models.User.get(tx['actor'])
             if not user or not user.enabled or user.email != data['email']:
                 raise oidc.OidcError('Fresh authentication must verify the current Mailu account')
+            oidc_session = flask.session.get('auth_origin') == 'oidc'
+            previous = flask.session.get('oidc_token')
+            if oidc_session and (not isinstance(previous, dict) or previous.get('sub') != token['sub']):
+                raise oidc.OidcError('Fresh authentication must verify the current OIDC subject')
             oidc._put('proof', {'actor': user.email, 'operation': tx['operation'], 'target': tx['target']}, oidc.PROOF_TTL)
-            # A fresh browser exchange can also recover an OIDC-origin session.
-            if flask.session.get('auth_origin') == 'oidc':
+            if oidc_session and (token['refresh_token'] or not previous.get('refresh_token')):
                 flask.session['oidc_token'] = token
             return redirect(tx['destination'])
         ip = flask.request.headers.get('X-Real-IP', flask.request.remote_addr)

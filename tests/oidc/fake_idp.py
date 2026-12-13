@@ -33,6 +33,9 @@ class FakeIdP:
         self.introspection = True
         self.signing_key = self.key
         self.missing_refresh = False
+        self.single_use_refresh = False
+        self.valid_refresh_tokens = set()
+        self.refresh_sequence = 0
         self.introspection_claims = {}
         self.refresh_id_token = False
         # None keeps the existing permissive fixture. False models a legacy client.
@@ -100,12 +103,19 @@ class FakeIdP:
             if not valid_browser_exchange or (grant == 'password' and args.get('password') != ['idp-password']):
                 response.status_code = 400
                 data = {'error': 'invalid_grant'}
-            elif grant == 'refresh_token' and self.reject_refresh:
+            elif grant == 'refresh_token' and (self.reject_refresh or (
+                    self.single_use_refresh and args.get('refresh_token', [''])[0] not in self.valid_refresh_tokens)):
                 response.status_code = 400
                 data = {'error': 'invalid_grant'}
             else:
                 data = {'access_token': 'access-1', 'token_type': 'Bearer', 'expires_in': 300}
-                if not self.missing_refresh and (grant != 'refresh_token' or self.rotate):
+                if self.single_use_refresh and grant == 'refresh_token':
+                    self.valid_refresh_tokens.remove(args['refresh_token'][0])
+                if not self.missing_refresh and self.single_use_refresh:
+                    self.refresh_sequence += 1
+                    data['refresh_token'] = f'single-use-{self.refresh_sequence}'
+                    self.valid_refresh_tokens.add(data['refresh_token'])
+                elif not self.missing_refresh and (grant != 'refresh_token' or self.rotate):
                     data['refresh_token'] = 'refresh-2' if self.rotate else 'refresh-1'
                 if grant == 'authorization_code' or (grant == 'refresh_token' and self.refresh_id_token):
                     now = int(time.time())

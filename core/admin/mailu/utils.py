@@ -18,6 +18,7 @@ import hmac
 import secrets
 import string
 import time
+from contextlib import ExitStack, contextmanager
 from threading import RLock
 
 from multiprocessing import Value
@@ -157,6 +158,12 @@ proxy = PrefixMiddleware()
 migrate = flask_migrate.Migrate()
 
 # session store (inspired by https://github.com/mbr/flask-kvsession)
+OIDC_SESSION_LOCK_WAIT = 5
+# Allow the sequential provider calls to finish. A later expired owner cannot
+# save over another request; the refresh path persists rotation immediately.
+OIDC_SESSION_LOCK_LEASE = 120
+
+
 class RedisStore:
     """ Stores session data in a redis db. """
 
@@ -170,21 +177,55 @@ class RedisStore:
             raise KeyError(key)
         return value
 
-    def put(self, key, value, ttl=None):
+    def put(self, key, value, ttl=None, *, guard=None):
         """ save item to store. """
+        if guard is not None:
+            return self._guarded_command(key, guard, 'SET', value, 'EX', int(ttl))
         if ttl:
-            self.redis.setex(key, int(ttl), value)
-        else:
-            self.redis.set(key, value)
+            return self.redis.setex(key, int(ttl), value)
+        return self.redis.set(key, value)
 
-    def put_if_exists(self, key, value, ttl=None):
+    def put_if_exists(self, key, value, ttl=None, *, guard=None):
         """ Update an item only if it has not been deleted. """
+        if guard is not None:
+            return self._guarded_command(key, guard, 'SET', value, 'EX', int(ttl), 'XX')
         options = {'ex': int(ttl)} if ttl else {}
         return self.redis.set(key, value, xx=True, **options)
 
-    def delete(self, key):
+    def delete(self, key, *, guard=None):
         """ delete item from store. """
-        self.redis.delete(key)
+        if guard is not None:
+            return self._guarded_command(key, guard, 'DEL')
+        return self.redis.delete(key)
+
+    @contextmanager
+    def lock_oidc_session(self, key):
+        name = b'oidc-session-lock-' + key
+        lock = self.redis.lock(name, timeout=OIDC_SESSION_LOCK_LEASE,
+                               blocking_timeout=OIDC_SESSION_LOCK_WAIT)
+        owner = secrets.token_hex(16).encode('ascii')
+        if not lock.acquire(token=owner):
+            yield None
+            return
+        try:
+            yield name, owner
+        finally:
+            try:
+                lock.release()
+            except redis.exceptions.LockNotOwnedError:
+                pass  # The lease has already expired or been taken by another request.
+
+    def owns_oidc_session(self, guard):
+        name, owner = guard
+        return self.redis.get(name) == owner
+
+    def _guarded_command(self, key, guard, command, *args):
+        name, owner = guard
+        return self.redis.eval(
+            "if redis.call('GET', KEYS[2]) == ARGV[1] then "
+            "return redis.call(ARGV[2], KEYS[1], unpack(ARGV, 3)) end",
+            2, key, name, owner, command, *args,
+        )
 
     def take(self, key):
         value = self.redis.eval("local v = redis.call('GET', KEYS[1]); redis.call('DEL', KEYS[1]); return v", 1, key)
@@ -205,6 +246,7 @@ class DictStore:
         self.dict = {}
         self.expiry = {}
         self.lock = RLock()
+        self.oidc_lock = RLock()
 
     def get(self, key):
         """ load item from store. """
@@ -214,7 +256,7 @@ class DictStore:
                 self.delete(key)
             return self.dict[key]
 
-    def put(self, key, value, ttl=None):
+    def put(self, key, value, ttl=None, *, guard=None):
         """ save item to store. """
         key = want_bytes(key)
         with self.lock:
@@ -222,15 +264,17 @@ class DictStore:
                 self.delete(expired)
             self.dict[key] = value
             self.expiry[key] = time.time() + ttl if ttl else float("inf")
+            return True
 
-    def delete(self, key):
+    def delete(self, key, *, guard=None):
         """ delete item from store. """
         key = want_bytes(key)
         with self.lock:
-            self.dict.pop(key, None)
+            deleted = self.dict.pop(key, None)
             self.expiry.pop(key, None)
+            return deleted is not None
 
-    def put_if_exists(self, key, value, ttl=None):
+    def put_if_exists(self, key, value, ttl=None, *, guard=None):
         """Update an item only if it still exists and is unexpired."""
         key = want_bytes(key)
         with self.lock:
@@ -241,6 +285,18 @@ class DictStore:
             self.dict[key] = value
             self.expiry[key] = now + ttl if ttl else float("inf")
             return True
+
+    @contextmanager
+    def lock_oidc_session(self, key):
+        acquired = self.oidc_lock.acquire(timeout=OIDC_SESSION_LOCK_WAIT)
+        try:
+            yield True if acquired else None
+        finally:
+            if acquired:
+                self.oidc_lock.release()
+
+    def owns_oidc_session(self, guard):
+        return guard is True
 
     def take(self, key):
         with self.lock:
@@ -259,6 +315,7 @@ class MailuSession(CallbackDict, SessionMixin):
 
     # default modified to false
     modified = False
+    oidc_guard = None
 
     def __init__(self, key=None, app=None):
 
@@ -332,10 +389,16 @@ class MailuSession(CallbackDict, SessionMixin):
     def delete(self, clear_token=True):
         """ Delete stored session. """
         if self.saved:
-            if clear_token and 'webmail_token' in self:
-                self.app.session_store.delete(self['webmail_token'])
-            self.app.session_store.delete(self._key)
+            deleted = self.app.session_store.delete(self._key, guard=self.oidc_guard)
+            if clear_token and 'webmail_token' in self and (self.oidc_guard is None or deleted):
+                self.app.session_store.delete(self['webmail_token'], guard=self.oidc_guard)
             self._key = None
+
+    def save_existing(self):
+        return self.app.session_store.put_if_exists(
+            self._key, pickle.dumps(dict(self)), self.app.config['SESSION_TIMEOUT'],
+            guard=self.oidc_guard,
+        )
 
     def save(self):
         """ Save session to store. """
@@ -353,11 +416,6 @@ class MailuSession(CallbackDict, SessionMixin):
         if self._sid is None:
             self._sid = self.app.session_config.gen_sid()
             set_cookie = True
-            if 'webmail_token' in self:
-                self.app.session_store.put(self['webmail_token'],
-                        self.sid,
-                        self.app.config['PERMANENT_SESSION_LIFETIME'],
-                )
 
         # get new session key
         key = self.sid
@@ -368,14 +426,17 @@ class MailuSession(CallbackDict, SessionMixin):
 
         # A concurrent revocation may have deleted this key since it was
         # loaded. Do not recreate it when this response finishes.
-        value = pickle.dumps(dict(self))
         if key == self._key:
-            if not self.app.session_store.put_if_exists(
-                key, value, app.config['SESSION_TIMEOUT']
-            ):
+            if not self.save_existing():
                 return False
         else:
-            self.app.session_store.put(key, value, app.config['SESSION_TIMEOUT'])
+            if not self.app.session_store.put(
+                key, pickle.dumps(dict(self)), self.app.config['SESSION_TIMEOUT'], guard=self.oidc_guard,
+            ):
+                return False
+        if set_cookie and 'webmail_token' in self:
+            self.app.session_store.put(self['webmail_token'], key,
+                                       self.app.config['PERMANENT_SESSION_LIFETIME'], guard=self.oidc_guard)
 
         self._key = key
 
@@ -469,10 +530,43 @@ class MailuSessionInterface(SessionInterface):
 
     def open_session(self, app, request):
         """ Load or create session. """
-        return MailuSession(request.cookies.get(app.config['SESSION_COOKIE_NAME'], None), app)
+        key = request.cookies.get(app.config['SESSION_COOKIE_NAME'])
+        session = MailuSession(key, app)
+        if lock := request.environ.get('mailu.oidc_session_lock'):
+            session.oidc_guard = lock[1]
+            return session
+        if not session.saved or (session.get('auth_origin') != 'oidc' and 'oidc_token' not in session):
+            return session
+
+        with ExitStack() as scope:
+            guard = scope.enter_context(app.session_store.lock_oidc_session(session.sid))
+            if guard is None:
+                request.environ['mailu.oidc_session_busy'] = True
+                return MailuSession(app=app)
+            # Another worker may have rotated credentials or revoked the session
+            # while this request was waiting. Keep the lease through the save.
+            session = MailuSession(key, app)
+            session.oidc_guard = guard
+            request.environ['mailu.oidc_session_lock'] = (scope.pop_all(), guard)
+            return session
+
+    @staticmethod
+    def reject_busy_session():
+        if flask.request.environ.get('mailu.oidc_session_busy'):
+            # An auth_request error is retryable without redirecting to sign-in.
+            flask.abort(503)
+
+    @staticmethod
+    def release_session_lock(_error):
+        if lock := flask.request.environ.pop('mailu.oidc_session_lock', None):
+            lock[0].close()
 
     def save_session(self, app, session, response):
         """ Save modified session. """
+        if flask.request.environ.get('mailu.oidc_session_busy'):
+            return
+        if session.oidc_guard is not None and not app.session_store.owns_oidc_session(session.oidc_guard):
+            return
 
         # If the session is modified to be empty, remove the cookie.
         # If the session is empty, return without setting the cookie.
@@ -570,6 +664,8 @@ class MailuSessionExtension:
 
         app.session_config = MailuSessionConfig(app)
         app.session_interface = MailuSessionInterface()
+        app.before_request(app.session_interface.reject_busy_session)
+        app.teardown_request(app.session_interface.release_session_lock)
         if redis_session:
             # clean expired sessions once on first use in case lifetime was changed
             with app.app_context():

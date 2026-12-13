@@ -1,4 +1,5 @@
 import os
+import re
 
 from datetime import timedelta
 import ipaddress
@@ -126,12 +127,12 @@ class ConfigManager:
     def __init__(self):
         self.config = dict()
 
-    def __get_env(self, key, value):
+    def __get_env(self, key, value, *, strip_file=True):
         key_file = key + "_FILE"
         if key_file in os.environ:
             with open(os.environ.get(key_file)) as file:
                 value_from_file = file.read()
-            return value_from_file.strip()
+            return value_from_file.strip() if strip_file else value_from_file
         else:
             return os.environ.get(key, value)
 
@@ -176,6 +177,11 @@ class ConfigManager:
         for flag in ('OIDC_AUTH_CREATE', 'OIDC_PKCE_ENABLED'):
             if not isinstance(self.config[flag], bool):
                 raise ValueError(f'{flag} must be true or false')
+        raw_scopes = self.__get_env('OIDC_EXTRA_SCOPES', '', strip_file=False)
+        scopes = re.findall(r'[^ \t\r\n]+', raw_scopes)
+        if any(not re.fullmatch(r'[\x21\x23-\x5B\x5D-\x7E]+', scope) for scope in scopes):
+            raise ValueError('OIDC_EXTRA_SCOPES contains an invalid OAuth scope')
+        self.config['OIDC_EXTRA_SCOPES'] = scopes
         self.config['SESSION_TIMEOUT'] = int(self.config['SESSION_TIMEOUT'])
         self.config['SESSION_KEY_BITS'] = int(self.config['SESSION_KEY_BITS'])
         self.config['PERMANENT_SESSION_LIFETIME'] = int(self.config['PERMANENT_SESSION_LIFETIME'])

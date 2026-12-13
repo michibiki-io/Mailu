@@ -30,6 +30,7 @@ from oic.utils.settings import OicClientSettings, ClientSettings
 TRANSACTION_TTL = 300
 PROOF_TTL = 120
 PREFIX = b'oidc-'
+BASE_SCOPES = ('openid', 'email', 'profile')
 
 
 class OidcError(Exception):
@@ -210,14 +211,20 @@ class OidcClient:
         if app.config['OIDC_PKCE_ENABLED']:
             transaction['code_verifier'] = secrets.token_urlsafe(32)
         tx = _put('transaction', transaction, TRANSACTION_TTL)
-        args = {'client_id': client.client_id, 'response_type': ['code'], 'scope': ['openid', 'email', 'profile'],
+        scopes = list(dict.fromkeys((*BASE_SCOPES, *app.config['OIDC_EXTRA_SCOPES'])))
+        args = {'client_id': client.client_id, 'response_type': ['code'], 'scope': scopes,
                 'nonce': tx['nonce'], 'redirect_uri': tx['redirect_uri'], 'state': tx['state']}
         if 'code_verifier' in tx:
             digest = hashlib.sha256(tx['code_verifier'].encode('ascii')).digest()
             args.update(code_challenge=base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii'),
                         code_challenge_method='S256')
+        prompts = ['login'] if operation else []
+        if 'offline_access' in scopes:
+            prompts.append('consent')
+        if prompts:
+            args['prompt'] = prompts
         if operation:
-            args.update(prompt='login', max_age=0)
+            args['max_age'] = 0
         return client.construct_AuthorizationRequest(request_args=args).request(client.authorization_endpoint)
 
     def exchange_code(self, query):
@@ -296,7 +303,7 @@ class OidcClient:
         client = self.client(password=True)
         try:
             args = {'username': username, 'password': password, 'grant_type': 'password',
-                    'scope': ['openid', 'email', 'profile'],
+                    'scope': list(BASE_SCOPES),
                     'client_id': client.client_id, 'client_secret': app.config['OIDC_CLIENT_SECRET']}
             url, body, http_args, _ = client.request_info(ROPCAccessTokenRequest, request_args=args, method='POST')
             response = client.request_and_return(url, AccessTokenResponse, 'POST', body, 'json', '', http_args)
@@ -335,14 +342,17 @@ class OidcClient:
                         raise OidcError('Refresh identity does not match')
                     client.verify_id_token(identity, {'response_type': ['code']})
                 token = self._token(response, token['email'], token)
-                # Retain rotated credentials even if the following introspection is down.
-                flask.session['oidc_token'] = token
             except UpdateFailed:
                 raise Unavailable('Identity provider signing keys are temporarily unavailable') from None
             except Unavailable:
                 raise
             except Exception:
                 raise OidcError('OIDC refresh was refused') from None
+            # Save the rotated credentials before introspection and the rest of
+            # the request. The IdP may already have consumed the previous token.
+            flask.session['oidc_token'] = token
+            if not flask.session.save_existing():
+                flask.abort(503)
         client = self.client(password=True)
         try:
             response = client.do_token_introspection(request_args={'token': token['access_token'],
