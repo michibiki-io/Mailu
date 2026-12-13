@@ -75,6 +75,33 @@ class SessionStoreTest(unittest.TestCase):
             self.store.take(key)
         self.assertFalse(self.store.put_if_exists(key, b'replayed', ttl=45))
 
+    def test_redis_expired_owner_cannot_overwrite_or_delete_rotated_credentials(self):
+        if self.redis is None:
+            self.skipTest('requires Redis lease expiration')
+        session = self.new_session(auth_origin='oidc', _user_id='alice@example.org',
+                                   oidc_token={'refresh_token': 'initial'})
+        key = session.sid
+        with self.store.lock_oidc_session(key) as first:
+            session.oidc_guard = first
+            session['oidc_token'] = {'refresh_token': 'rotated'}
+            self.assertTrue(session.save_existing())
+            lock_key, _ = first
+            self.assertTrue(self.redis.pexpireat(lock_key, 1))
+            another_worker = RedisStore(self.redis)
+            with another_worker.lock_oidc_session(key) as second:
+                self.assertIsNotNone(second)
+                current = MailuSession(key, self.app)
+                self.assertEqual(current['oidc_token'], {'refresh_token': 'rotated'})
+                current.oidc_guard = second
+                current['oidc_token'] = {'refresh_token': 'rotated again'}
+                self.assertTrue(current.save_existing())
+                self.assertFalse(session.save_existing())
+                session.delete()
+                self.assertEqual(MailuSession(key, self.app)['oidc_token'],
+                                 {'refresh_token': 'rotated again'})
+                self.store.delete(key)
+                self.assertFalse(current.save_existing())
+
     def test_normal_key_rotation_updates_the_webmail_token(self):
         for identity_change in (False, True):
             with self.subTest(identity_change=identity_change):

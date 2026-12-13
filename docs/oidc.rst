@@ -21,6 +21,13 @@ Configuration
   ``/.well-known/openid-configuration``; do not append it yourself.
 * ``OIDC_CLIENT_ID`` and ``OIDC_CLIENT_SECRET``: a confidential OIDC client.
 * ``OIDC_BUTTON_NAME`` (default ``OpenID Connect``): login button label.
+* ``OIDC_EXTRA_SCOPES`` (default empty): additional browser scopes separated by
+  spaces, tabs or line breaks. Mailu always requests ``openid email profile``.
+  Additional scopes preserve case and order, with duplicates removed. Use
+  ``offline_access`` to request refresh tokens. Mailu then requests consent at
+  sign-in, and both fresh login and consent during credential verification.
+  The password grant keeps its existing scopes. The IdP must allow the scopes
+  and, for offline access, the refresh-token grant.
 * ``OIDC_REDIRECT_HOST`` (default ``mail.mailu.io``): public Mailu hostname,
   optionally including a port, without scheme or path. Register the exact HTTPS
   callback ``https://<OIDC_REDIRECT_HOST>/sso/login/oidc`` at the provider.
@@ -102,6 +109,12 @@ An explicitly inactive unexpired token ends the OIDC session without trying to
 refresh around revocation. Normal expiration may refresh; absent or refused
 refresh credentials end the session. A rotated refresh token replaces the old
 one; an omitted refresh token preserves it.
+After fresh verification of the same OIDC subject, Mailu keeps the current
+browser credentials if the response omits a refresh token that the session
+already holds. Mailu saves rotated credentials before continuing the current
+request, and concurrent requests for that browser session use the stored state
+in order. A transient error while waiting to use a busy session can be retried
+without signing in again.
 
 Discovery is lazy with a five-second HTTP timeout, ten-second failure backoff and
 five-minute metadata cache. Initialization failures do not change ``OIDC_ENABLED``.
@@ -195,6 +208,11 @@ IdP に ``https://<OIDC_REDIRECT_HOST>/sso/login/oidc`` を正確に登録する
 ``https://<OIDC_REDIRECT_HOST>/mailu/sso/login/oidc`` を登録し、
 ルート配備へ戻すときは元のコールバックを登録する。
 ボタン名は ``OIDC_BUTTON_NAME`` で指定する。
+``OIDC_EXTRA_SCOPES`` はブラウザー認証で要求する追加スコープで、既定値は空。
+スペース、タブ、改行で区切り、大小文字と指定順を保って重複を除く。
+``openid email profile`` は常に要求する。``offline_access`` を指定すると
+ログイン時に同意を求め、操作時の再認証ではログインと同意の両方を求める。
+IdP 側で対象スコープと更新トークンのグラントを許可する。
 
 IdP には認可コードフロー、署名された ID Token、UserInfo と introspection が必要。
 discovery に ``introspection_endpoint`` がない場合は、通信障害と区別して設定上の理由で拒否する。
@@ -253,6 +271,10 @@ IdP 側の拒否・失効は OIDC 認証と OIDC 起源セッションに作用�
 明示的な無効応答はセッションを終了し、refresh で迂回しない。
 通常の期限切れは refresh があれば更新し、不在・明示的拒否は終了する。
 更新応答に refresh token がなければ旧値を維持し、あれば置き換える。
+同じ OIDC 主体の再認証で新しい更新トークンが省略された場合も、
+既存セッションに更新トークンがあればトークン一式を維持する。
+ローテーション後のトークンは画面処理の前に保存し、同じセッションへの並行要求は順に処理する。
+ロック待ちの一時エラーは、再ログインせずに同じセッションで再試行できる。
 
 初期化は遅延実行し、HTTP timeout は 5 秒、失敗時の再試行待ちは 10 秒、
 metadata のキャッシュは 5 分とする。

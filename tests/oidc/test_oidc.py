@@ -9,7 +9,10 @@ import re
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -85,7 +88,9 @@ class OidcTests(unittest.TestCase):
         return response
 
     def csrf(self, path, client=None):
-        response = (client or self.client).get(path)
+        client = client or self.client
+        with client.application.app_context():
+            response = client.get(path)
         self.assertEqual(response.status_code, 200, response.data[:500])
         match = re.search(rb'name="csrf_token"[^>]*value="([^"]+)"', response.data)
         self.assertIsNotNone(match, response.data[:1000])
@@ -94,15 +99,19 @@ class OidcTests(unittest.TestCase):
     def passwordless(self):
         self.user().password = 'openid'; models.db.session.commit()
 
-    def reauthenticate(self, operation='token', target=EMAIL, client=None, base=''):
+    def begin_reauthentication(self, operation='token', target=EMAIL, client=None, base=''):
         client = client or self.client
         path = base + '/sso/oidc/reauthenticate?' + urlencode({'operation': operation, 'target': target})
         csrf = self.csrf(path, client)
         response = client.post(path, data={'csrf_token': csrf})
         self.assertEqual(response.status_code, 302)
         args = parse_qs(urlsplit(response.location).query)
-        self.assertEqual(args['prompt'], ['login']); self.assertEqual(args['max_age'], ['0'])
         self.idp.nonce = args['nonce'][0]
+        return args
+
+    def reauthenticate(self, operation='token', target=EMAIL, client=None, base=''):
+        args = self.begin_reauthentication(operation, target, client, base)
+        self.assertEqual(args['prompt'], ['login']); self.assertEqual(args['max_age'], ['0'])
         return self.callback(args, client, base)
 
     def token_requests(self):
@@ -255,6 +264,56 @@ class OidcTests(unittest.TestCase):
             with self.subTest(value=value), patch.dict(os.environ, OIDC_PKCE_ENABLED=value):
                 with self.assertRaisesRegex(ValueError, 'OIDC_PKCE_ENABLED must be true or false'):
                     configuration.ConfigManager().init_app(flask.Flask(__name__))
+
+    def test_extra_scopes_configuration_validates_environment_and_file(self):
+        scope_file = Path(self.directory.name) / 'extra-scopes'
+        for from_file in (False, True):
+            for value, expected in (
+                    ('', []), (' \t\r\n', []), ('YES', ['YES']),
+                    ('groups\tGROUPS\r\nopenid', ['groups', 'GROUPS', 'openid']),
+                    ('offline_access\u00a0', None), ('a\x1fb', None), ('quo"te', None),
+                    ('back\\slash', None)):
+                with self.subTest(from_file=from_file, value=value):
+                    scope_file.write_text(value)
+                    env = ({'OIDC_EXTRA_SCOPES_FILE': str(scope_file), 'OIDC_EXTRA_SCOPES': 'ignored'}
+                           if from_file else {'OIDC_EXTRA_SCOPES': value})
+                    application = flask.Flask(__name__)
+                    with patch.dict(os.environ, env):
+                        if expected is None:
+                            with self.assertRaisesRegex(ValueError, 'OIDC_EXTRA_SCOPES'):
+                                configuration.ConfigManager().init_app(application)
+                        else:
+                            configuration.ConfigManager().init_app(application)
+                            self.assertEqual(application.config['OIDC_EXTRA_SCOPES'], expected)
+
+    def test_browser_extra_scopes_and_prompts_preserve_password_grant(self):
+        for pkce in (False, True):
+            self.app.config['OIDC_PKCE_ENABLED'] = pkce
+            self.idp.browser_pkce = pkce
+            for extras, scope, consent in (
+                    ([], 'openid email profile', False),
+                    (['groups', 'profile', 'groups', 'YES', 'Offline_Access'],
+                     'openid email profile groups YES Offline_Access', False),
+                    (['offline_access', 'email', 'groups', 'offline_access'],
+                     'openid email profile offline_access groups', True)):
+                with self.subTest(pkce=pkce, extras=extras):
+                    self.app.config['OIDC_EXTRA_SCOPES'] = extras
+                    client = self.app.test_client()
+                    login = self.begin(client)
+                    self.assertEqual(login['scope'], [scope])
+                    self.assertEqual(login.get('prompt'), ['consent'] if consent else None)
+                    self.assertNotIn('max_age', login)
+                    self.assertEqual('code_challenge' in login, pkce)
+                    self.assertEqual(self.callback(login, client).location, '/admin')
+                    fresh = self.begin_reauthentication(client=client)
+                    self.assertEqual(fresh['scope'], [scope])
+                    self.assertEqual(fresh['prompt'], ['login consent' if consent else 'login'])
+                    self.assertEqual(fresh['max_age'], ['0'])
+                    self.assertEqual('code_challenge' in fresh, pkce)
+                    self.assertEqual(self.callback(fresh, client).location, '/admin/token/create')
+        with self.app.test_request_context():
+            self.assertTrue(self.user().check_password('idp-password'))
+        self.assertEqual(self.token_requests()[-1]['scope'], ['openid email profile'])
 
     def test_library_version_and_pins(self):
         self.assertEqual(importlib.metadata.version('oic'), '1.7.0')
@@ -620,7 +679,16 @@ class OidcTests(unittest.TestCase):
     def test_rotated_refresh_survives_following_introspection_outage(self):
         self.login();self.idp.rotate=True;self.idp.outage.add('/introspect')
         with self.client.session_transaction() as s:s['oidc_token']={**s['oidc_token'],'expires_at':0}
-        self.assertEqual(self.client.get('/admin/').status_code,503)
+        request = self.idp.request
+
+        def check_persisted_rotation(method, url, **kwargs):
+            if urlsplit(url).path == '/introspect':
+                persisted = pickle.loads(self.app.session_store.get(flask.session.sid))
+                self.assertEqual(persisted['oidc_token']['refresh_token'], 'refresh-2')
+            return request(method, url, **kwargs)
+
+        with patch.object(self.idp, 'request', check_persisted_rotation):
+            self.assertEqual(self.client.get('/admin/').status_code,503)
         with self.client.session_transaction() as s:self.assertEqual(s['oidc_token']['refresh_token'],'refresh-2')
         self.idp.outage.clear();self.assertEqual(self.client.get('/admin/').status_code,302)
 
@@ -717,6 +785,150 @@ class OidcTests(unittest.TestCase):
         self.client.set_cookie(self.app.config['SESSION_COOKIE_NAME'], legacy.decode())
         self.assertEqual(self.client.get('/internal/auth/user').status_code, 403)
         self.assertNotIn(legacy, self.app.session_store.list())
+
+    def test_reauthentication_preserves_or_replaces_tokens_for_same_subject(self):
+        for previous_refresh, returned_refresh in ((True, False), (True, True), (False, False)):
+            with self.subTest(previous_refresh=previous_refresh, returned_refresh=returned_refresh):
+                self.client = self.app.test_client()
+                self.idp.missing_refresh = not previous_refresh
+                self.idp.rotate = False
+                self.login()
+                with self.client.session_transaction() as session:
+                    session['oidc_token'] = {**session['oidc_token'], 'expires_at': 0}
+                    before = session['oidc_token']
+                self.idp.missing_refresh = not returned_refresh
+                self.idp.rotate = returned_refresh
+                self.assertEqual(self.reauthenticate().location, '/admin/token/create')
+                with self.client.session_transaction() as session:
+                    self.assertIn('oidc_proof', session)
+                    after = session['oidc_token']
+                if previous_refresh and not returned_refresh:
+                    self.assertEqual(after, before)
+                    self.assertEqual(self.client.get('/internal/auth/user').status_code, 200)
+                else:
+                    self.assertGreater(after['expires_at'], time.time())
+                    self.assertEqual(after['refresh_token'], 'refresh-2' if returned_refresh else None)
+
+    def test_reauthentication_rejects_missing_or_different_subject_in_oidc_session(self):
+        for origin, stored_subject in (('code', None), ('code', 'different'), ('password', 'different')):
+            with self.subTest(origin=origin, stored_subject=stored_subject):
+                client = self.app.test_client()
+                if origin == 'code':
+                    self.assertEqual(self.callback(self.begin(client), client).location, '/admin')
+                else:
+                    self.assertEqual(client.post('/sso/login', data={
+                        'email': EMAIL, 'pw': 'idp-password', 'submitAdmin': 'Sign in',
+                    }).location, '/admin')
+                with client.session_transaction() as session:
+                    self.assertEqual(session['auth_origin'], 'oidc')
+                    before = {**session['oidc_token'], 'sub': stored_subject}
+                    session['oidc_token'] = before
+                self.assertEqual(self.reauthenticate(client=client).location, '/sso/login')
+                with client.session_transaction() as session:
+                    self.assertNotIn('oidc_proof', session)
+                    self.assertEqual(session['oidc_token'], before)
+
+    def test_concurrent_expiry_and_reauthentication_use_latest_single_use_credentials(self):
+        for operation in ('webmail', 'retain', 'replace'):
+            with self.subTest(operation=operation):
+                self.client = self.app.test_client()
+                self.idp.single_use_refresh = True
+                self.idp.missing_refresh = False
+                self.login()
+                fresh = self.begin_reauthentication() if operation != 'webmail' else None
+                with self.client.session_transaction() as session:
+                    session['oidc_token'] = {**session['oidc_token'], 'expires_at': 0}
+                    original = session['oidc_token']['refresh_token']
+                parallel = self.app.test_client()
+                parallel.set_cookie(self.app.config['SESSION_COOKIE_NAME'],
+                                    self.client.get_cookie(self.app.config['SESSION_COOKIE_NAME']).value)
+                store = self.app.session_store
+                acquire = store.lock_oidc_session
+                provider = self.idp.request
+                refreshing, waiting, proceed = Event(), Event(), Event()
+
+                @contextmanager
+                def observe_lock(key):
+                    if refreshing.is_set():
+                        waiting.set()
+                    with acquire(key) as guard:
+                        yield guard
+
+                def delay_refresh(method, url, **kwargs):
+                    form = parse_qs(kwargs.get('data', ''))
+                    if form.get('grant_type') == ['refresh_token'] and not refreshing.is_set():
+                        refreshing.set()
+                        if not proceed.wait(4):
+                            raise AssertionError('second browser request did not reach the session lock')
+                    if operation == 'retain' and form.get('grant_type') == ['authorization_code']:
+                        self.idp.missing_refresh = True
+                    return provider(method, url, **kwargs)
+
+                before = len(self.token_requests())
+                with patch.object(store, 'lock_oidc_session', observe_lock), \
+                        patch.object(self.idp, 'request', delay_refresh), ThreadPoolExecutor(2) as workers:
+                    first = workers.submit(self.client.get, '/internal/auth/user')
+                    try:
+                        self.assertTrue(refreshing.wait(4))
+                        if fresh is None:
+                            second = workers.submit(parallel.get, '/internal/auth/user')
+                        else:
+                            second = workers.submit(self.callback, fresh, parallel)
+                        self.assertTrue(waiting.wait(4))
+                    finally:
+                        proceed.set()
+                    self.assertEqual(first.result(timeout=5).status_code, 200)
+                    result = second.result(timeout=5)
+                    self.assertEqual(result.status_code, 200 if fresh is None else 302)
+                    if fresh is not None:
+                        self.assertEqual(result.location, '/admin/token/create')
+                refreshes = [form['refresh_token'][0] for form in self.token_requests()[before:]
+                             if form.get('grant_type') == ['refresh_token']]
+                self.assertEqual(refreshes, [original])
+                with self.client.session_transaction() as session:
+                    rotated = session['oidc_token']['refresh_token']
+                    self.assertNotEqual(rotated, original)
+                    self.assertEqual('oidc_proof' in session, fresh is not None)
+                    session['oidc_token'] = {**session['oidc_token'], 'expires_at': 0}
+                self.idp.missing_refresh = False
+                self.assertEqual(self.client.get('/internal/auth/user').status_code, 200)
+                self.assertEqual(self.token_requests()[-1]['refresh_token'], [rotated])
+
+    def test_wait_timeout_does_not_clear_oidc_session_and_retry_uses_rotated_token(self):
+        self.idp.single_use_refresh = True
+        self.login()
+        with self.client.session_transaction() as session:
+            session['oidc_token'] = {**session['oidc_token'], 'expires_at': 0}
+            old = session['oidc_token']['refresh_token']
+        name = self.app.config['SESSION_COOKIE_NAME']
+        cookie = self.client.get_cookie(name).value
+        other = self.app.test_client()
+        other.set_cookie(name, cookie)
+        waiting, release = Event(), Event()
+        request = self.idp.request
+
+        def stalled_refresh(method, url, **kwargs):
+            if parse_qs(kwargs.get('data', '')).get('refresh_token') == [old]:
+                waiting.set()
+                if not release.wait(4):
+                    raise AssertionError('test did not release the provider')
+            return request(method, url, **kwargs)
+
+        with patch.object(utils, 'OIDC_SESSION_LOCK_WAIT', 0.05), \
+                patch.object(self.idp, 'request', stalled_refresh), ThreadPoolExecutor(1) as workers:
+            first = workers.submit(self.client.get, '/internal/auth/user')
+            try:
+                self.assertTrue(waiting.wait(4))
+                result = other.get('/internal/auth/user')
+                self.assertEqual(result.status_code, 503)
+                self.assertNotIn('Set-Cookie', result.headers)
+                self.assertEqual(other.get_cookie(name).value, cookie)
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=5).status_code, 200)
+        self.assertEqual(other.get('/internal/auth/user').status_code, 200)
+        with other.session_transaction() as session:
+            self.assertNotEqual(session['oidc_token']['refresh_token'], old)
 
     def test_mixed_case_rate_limits_and_device_cookie_share_buckets(self):
         limiter = utils.limiter
