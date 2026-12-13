@@ -158,7 +158,7 @@ def login_oidc():
         if user.change_pw_next_login:
             flask.session['redirect_to'] = destination
             destination = flask.url_for('sso.pw_change')
-        return redirect(destination)
+        return _clear_webmail_cookies(redirect(destination))
     except oidc.OidcError as exc:
         models.db.session.rollback()
         app.logger.info('OIDC authentication refused: %s', exc)

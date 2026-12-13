@@ -69,6 +69,26 @@ def web():
                 assert response.raw.version == 11, response.raw.version
             return response
 
+        def oidc_login(**params):
+            authorization = get(PREFIX + "/sso/oidc/start", 302, params=params)
+            provider = authorization.headers["Location"]
+            assert urlsplit(provider).netloc == "idp:8443", provider
+            assert parse_qs(urlsplit(provider).query)["redirect_uri"] == [
+                ORIGIN + PREFIX + "/sso/login/oidc"
+            ], provider
+            callback = get(provider, 302).headers["Location"]
+            return get(callback, 302)
+
+        def open_roundcube():
+            sso = get(MAILBOX, 302).headers["Location"]
+            assert sso == "sso.php", sso
+            index = get(MAILBOX + sso, 302).headers["Location"]
+            assert index == "index.php", index
+            inbox = get(MAILBOX + index, 200)
+            assert "Mailu Webmail" in inbox.text
+            assert any(cookie.name == "roundcube_sessauth" for cookie in browser.cookies)
+            return inbox
+
         if PREFIX:
             redirect = get(PREFIX, 308)
             assert redirect.headers["Location"] == PREFIX + "/", redirect.headers
@@ -82,14 +102,7 @@ def web():
         assert f'src="{login_script}"' in login_page
         get(login_script, 200)
 
-        authorization = get(PREFIX + "/sso/oidc/start", 302)
-        provider = authorization.headers["Location"]
-        assert urlsplit(provider).netloc == "idp:8443", provider
-        assert parse_qs(urlsplit(provider).query)["redirect_uri"] == [
-            ORIGIN + PREFIX + "/sso/login/oidc"
-        ], provider
-        callback = get(provider, 302).headers["Location"]
-        completed = get(callback, 302)
+        completed = oidc_login()
         webmail_location = completed.headers["Location"]
         assert webmail_location == MAILBOX.rstrip("/"), completed.headers
         assert get(webmail_location, 301).headers["Location"] == MAILBOX
@@ -97,13 +110,7 @@ def web():
                    for cookie in browser.cookies), browser.cookies
         get(PREFIX + "/static/mailu.png", 200)
 
-        sso = get(MAILBOX, 302).headers["Location"]
-        assert sso == "sso.php", sso
-        index = get(MAILBOX + sso, 302).headers["Location"]
-        assert index == "index.php", index
-        inbox = get(MAILBOX + index, 200)
-        assert "Mailu Webmail" in inbox.text
-        assert any(cookie.name == "roundcube_sessauth" for cookie in browser.cookies), browser.cookies
+        inbox = open_roundcube()
         links = MailuLinks()
         links.feed(inbox.text)
         if not ADMIN_ENABLED:
@@ -118,9 +125,23 @@ def web():
         assert settings.status_code == 200, settings.status_code
         assert settings.url == ORIGIN + ADMIN_PATH + "/user/settings", settings.url
         get("https://idp:8443/checked", 200)
-        # Send the same task and request token as Roundcube's logout button.
+
+        # Re-login in the same browser, with Roundcube cookies still present.
+        completed = oidc_login(url=settings.url)
+        assert completed.headers["Location"] == settings.url, completed.headers
+        get(settings.url, 200)
+        inbox = open_roundcube()
         token = re.search(r'"request_token"\s*:\s*"([^"]+)"', inbox.text)
-        assert token is not None, "Roundcube did not emit a logout request token"
+        assert token is not None, "Roundcube did not emit a request token"
+        listing = get(MAILBOX, 200, params={"_task": "mail", "_action": "list", "_mbox": "INBOX", "_remote": "1"},
+                      headers={"X-Roundcube-Request": token[1]})
+        assert "Native image smoke" in listing.text
+        preview = get(MAILBOX, 200, params={"_task": "mail", "_action": "preview", "_mbox": "INBOX",
+                                           "_uid": "1", "_framed": "1"})
+        assert "Mailu fixture message" in preview.text
+        print(f"OIDC re-login refreshed Roundcube and opened the seeded message at {PREFIX or '/'}")
+
+        # Send the same task and request token as Roundcube's logout button.
         roundcube_logout = get(MAILBOX, 302, params={"_task": "logout", "_token": token[1]})
         logout_url = roundcube_logout.headers["Location"]
         assert logout_url == PREFIX + "/sso/logout", logout_url
