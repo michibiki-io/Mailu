@@ -26,6 +26,8 @@ from mailu.internal.views.postfix import _has_full_srs_hash
 
 from fake_idp import EMAIL, ISSUER, FakeIdP
 
+WEBMAIL_COOKIES = ('roundcube_sessauth', 'roundcube_sessid', 'smsession')
+
 
 class TestConfig:
     def __init__(self, uri, **overrides):
@@ -340,6 +342,28 @@ class OidcTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 302)
                     self.assertEqual(response.location, destination)
 
+    def test_oidc_login_expires_webmail_cookies_only_on_normal_success(self):
+        for base in ('', '/apps/mailu'):
+            with self.subTest(base=base):
+                with patch.dict(os.environ, WEB_BASE_PATH=base):
+                    app = create_app_from_config(self.config)
+                client = app.test_client()
+                for name in WEBMAIL_COOKIES:
+                    client.set_cookie(name, 'old-webmail-session')
+
+                response = self.callback(self.begin(client, base), client, base)
+                self.assertEqual(response.location, base + '/admin')
+                for name in WEBMAIL_COOKIES:
+                    self.assertIsNone(client.get_cookie(name), name)
+                    client.set_cookie(name, 'current-webmail-session')
+
+                fresh = self.reauthenticate(client=client, base=base)
+                self.assertEqual(fresh.location, base + '/admin/token/create')
+                failed = self.callback(self.begin(client, base), client, base, state='wrong')
+                self.assertEqual(failed.location, base + '/sso/login')
+                for name in WEBMAIL_COOKIES:
+                    self.assertEqual(client.get_cookie(name).value, 'current-webmail-session')
+
     def test_subpath_routes_local_and_oidc_login(self):
         self.config.overrides.update(WEB_ADMIN='/settings', WEB_WEBMAIL='/inbox',
                                      WEB_API='/rest', API_TOKEN='subpath-test-token')
@@ -647,7 +671,11 @@ class OidcTests(unittest.TestCase):
     def test_forced_password_post_cannot_bypass_fresh_verification(self):
         self.app.config['WEBMAIL'] = 'roundcube'
         self.user().change_pw_next_login=True;models.db.session.commit()
+        for name in WEBMAIL_COOKIES:
+            self.client.set_cookie(name, 'old-webmail-session')
         response=self.callback(self.begin());self.assertEqual(response.location,'/sso/pw_change')
+        for name in WEBMAIL_COOKIES:
+            self.assertIsNone(self.client.get_cookie(name), name)
         self.passwordless();csrf=self.csrf('/sso/pw_change')
         data={'csrf_token':csrf,'pw':'initial-password','pw2':'initial-password'}
         self.client.post('/sso/pw_change',data=data);self.assertFalse(self.user().has_local_password)
