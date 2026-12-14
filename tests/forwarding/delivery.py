@@ -139,6 +139,24 @@ def enabled():
     wait_for(lambda: matching(subject="drop", relay=False, recipient="drop+tag@mail.example"))
     assert len(matching(subject="drop", relay=True)) == 2
 
+    inject("shared", ["alias@mail.example", "drop@mail.example"])
+    for mailbox in ("keep@mail.example", "drop@mail.example"):
+        shared = wait_for(lambda: matching(subject="shared", relay=True, recipient="answer@outside.example",
+                                           status=250, sender=mailbox))[0]
+        check_copy(shared, mailbox, "answer@outside.example", SOURCE)
+
+    inject("self", ["self+tag@mail.example"])
+    copy = wait_for(lambda: matching(subject="self", relay=True, recipient="answer@outside.example", status=250))[0]
+    check_copy(copy, "self@mail.example", "answer@outside.example", SOURCE)
+
+    raw_header = (
+        "From: alice@sender.example\r\nTo: drop@mail.example\r\n"
+        "Subject: Mail café\r\nMessage-ID: <raw@sender.example>\r\n\r\nbody\r\n"
+    ).encode()
+    inject("raw", ["drop@mail.example"], original=raw_header)
+    raw_copy = wait_for(lambda: matching(subject="Mail café", relay=True, recipient="answer@outside.example", status=250))[0]
+    assert raw_copy["sender"] == "drop@mail.example"
+
     inject("permanent", ["failure@mail.example"])
     wait_for(lambda: matching(subject="permanent", relay=True, status=550))
     wait_for(lambda: matching(relay=False, recipient="failure@mail.example", sender=""))
@@ -161,6 +179,8 @@ def enabled():
     assert not matching(subject="reject")
     assert len(matching(subject="drop", relay=False)) == 1
     assert len(matching(subject="drop", relay=True)) == 2
+    assert len(matching(subject="shared", relay=True, recipient="answer@outside.example")) == 2
+    assert len(matching(subject="self", relay=True)) == 1
     assert len(matching(subject="permanent", relay=True)) == 1
     assert len(matching(relay=False, recipient="failure@mail.example", sender="")) == 1
 

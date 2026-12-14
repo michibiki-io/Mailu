@@ -172,6 +172,8 @@ Use upstream `{upstream}` images for the other Mailu components.
 
 For rollback, restore the component image references, `mailuVersion`, the ingress,
 the OIDC callback registration, and the environment from the previous deployment.
+If mailbox-identity forwarding is enabled, disable it and drain its queue
+branches before restoring the previous Postfix image.
 See [deployment examples](https://github.com/michibiki-io/Mailu/blob/{head}/docs/web-subpath.rst).
 """
 

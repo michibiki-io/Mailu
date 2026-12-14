@@ -14,7 +14,7 @@ from threading import Thread
 STATE = Path("/state")
 ENABLED = os.environ.get("FORWARD_AS_MAILBOX", "").lower() in ("yes", "true")
 APPROVED = {b"drop@mail.example", b"keep@mail.example", b"failure@mail.example", b"routed@mail.example",
-            b"local@mail.example", b"from@mail.example"}
+            b"local@mail.example", b"from@mail.example", b"self@mail.example"}
 TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 TLS.load_cert_chain("/tls/cert.pem", "/tls/key.pem")
 

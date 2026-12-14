@@ -30,6 +30,11 @@ with app.app_context():
             forward_enabled=True, forward_keep=False,
             forward_destination=["permanent@outside.example"],
         ),
+        models.User(
+            domain=mail, localpart="self", password="fixture-only",
+            forward_enabled=True, forward_keep=False,
+            forward_destination=["answer@outside.example", "self@alternate.example"],
+        ),
         models.User(domain=mail, localpart="local", password="fixture-only"),
         models.Alias(domain=mail, localpart="alias", destination=["keep@mail.example"]),
         models.Alias(domain=mail, localpart="direct", destination=["legacy@outside.example"]),

@@ -47,7 +47,8 @@ def original(reply_to=b""):
 
 class ForwardingMessageTests(unittest.TestCase):
     def test_only_outer_headers_rebuilt(self):
-        raw = WORKER.prepare_message(original(b"Reply-To: Answer <thread@reply.example>\n"), ROUTE, KEY)
+        raw, require_utf8 = WORKER.prepare_message(original(b"Reply-To: Answer <thread@reply.example>\n"), ROUTE, KEY)
+        self.assertFalse(require_utf8)
         self.assertEqual(raw.partition(b"\r\n\r\n")[2], BODY.replace(b"\n", b"\r\n"))
         mail = BytesParser(policy=policy.default).parsebytes(raw)
         self.assertEqual(str(mail["From"]), ROUTE.mailbox)
@@ -60,29 +61,32 @@ class ForwardingMessageTests(unittest.TestCase):
         self.assertEqual(list(mail.iter_attachments())[-1].get_payload(decode=True), b"\0\1\2\xff")
 
     def test_reply_to_fallback(self):
-        for unusable in (b"", b"Reply-To: missing-domain\n", b"Reply-To: a@x.example\nReply-To: b@y.example\n"):
+        for unusable in (b"", b"Reply-To:\n", b"Reply-To: missing-domain\n",
+                         b"Reply-To: a@x.example\nReply-To: b@y.example\n"):
             with self.subTest(unusable=unusable):
-                raw = WORKER.prepare_message(original(unusable), ROUTE, KEY)
+                raw, _ = WORKER.prepare_message(original(unusable), ROUTE, KEY)
                 mail = BytesParser(policy=policy.default).parsebytes(raw)
                 self.assertEqual(mail["Reply-To"].addresses[0].addr_spec, "alice@sender.example")
         invalid = original(b"Reply-To: missing-domain\n").replace(b"Original <alice@sender.example>", b"broken")
-        raw = WORKER.prepare_message(invalid, ROUTE, KEY)
+        raw, _ = WORKER.prepare_message(invalid, ROUTE, KEY)
         self.assertNotIn("Reply-To", BytesParser(policy=policy.default).parsebytes(raw))
 
     def test_empty_body(self):
-        raw = WORKER.prepare_message(b"From: original@source.example\nSubject: empty\n", ROUTE, KEY)
+        raw, _ = WORKER.prepare_message(b"From: original@source.example\nSubject: empty\n", ROUTE, KEY)
         self.assertTrue(raw.endswith(b"\r\n\r\n"))
 
     def test_international_display_name_does_not_require_smtputf8(self):
         data = original().replace(b"Original <", b"=?utf-8?q?Jos=C3=A9?= <")
-        raw = WORKER.prepare_message(data, ROUTE, KEY)
+        raw, require_utf8 = WORKER.prepare_message(data, ROUTE, KEY)
         self.assertTrue(raw.isascii())
+        self.assertFalse(require_utf8)
         mail = BytesParser(policy=policy.default).parsebytes(raw)
         self.assertEqual(mail["Reply-To"].addresses[0].display_name, "José")
         self.assertEqual(mail["Reply-To"].addresses[0].addr_spec, "alice@sender.example")
 
     def test_international_reply_address_uses_smtputf8(self):
-        raw = WORKER.prepare_message(original("Reply-To: 日本語 <返信@reply.example>\n".encode()), ROUTE, KEY)
+        raw, require_utf8 = WORKER.prepare_message(original("Reply-To: 日本語 <返信@reply.example>\n".encode()), ROUTE, KEY)
+        self.assertTrue(require_utf8)
         mail = BytesParser(policy=policy.default).parsebytes(raw)
         self.assertEqual(str(mail["Reply-To"]), "日本語 <返信@reply.example>")
 
@@ -91,11 +95,10 @@ class ForwardingMessageTests(unittest.TestCase):
         self.assertEqual(ForwardingRoute.from_queue_address(address.upper(), KEY), ROUTE)
         with self.assertRaises(ValueError):
             ForwardingRoute.from_queue_address(address, b"different key")
-        raw = WORKER.prepare_message(original(), ROUTE, KEY)
+        raw, _ = WORKER.prepare_message(original(), ROUTE, KEY)
         wire = raw.replace(b"\r\n", b"\n")
         other = ForwardingRoute("other@mail.example", ROUTE.recipient)
-        twice_forwarded = WORKER.prepare_message(wire, other, KEY)
-        self.assertIsNotNone(twice_forwarded)
+        twice_forwarded, _ = WORKER.prepare_message(wire, other, KEY)
         self.assertIsNone(WORKER.prepare_message(twice_forwarded.replace(b"\r\n", b"\n"), ROUTE, KEY))
         self.assertIsNotNone(WORKER.prepare_message(wire.replace(b"hello", b"different"), ROUTE, KEY))
 
@@ -110,6 +113,15 @@ class ForwardingMessageTests(unittest.TestCase):
         retained = ForwardingRoute(ROUTE.mailbox, ROUTE.recipient)
         self.assertEqual(WORKER.deliver(retained, KEY, "", raw, "front", True), 0)
         submit.assert_not_called()
+
+    @patch.object(WORKER.smtplib, "SMTP")
+    @patch.object(WORKER.smtplib, "LMTP")
+    def test_raw_eight_bit_header_does_not_require_smtputf8(self, lmtp, smtp):
+        raw = original().replace(b"Unchanged subject", "Raw é subject".encode())
+        self.assertEqual(WORKER.deliver(ROUTE, KEY, "sender@from.example", raw, "front", True), 0)
+        self.assertNotIn("SMTPUTF8", smtp.return_value.sendmail.call_args.kwargs["mail_options"])
+        self.assertEqual(WORKER.deliver(ROUTE, KEY, "", raw, "front", True), 0)
+        self.assertEqual(lmtp.return_value.sendmail.call_args.kwargs["mail_options"], ["BODY=8BITMIME"])
 
     @patch.object(WORKER, "_submit")
     def test_missing_relay_defers(self, submit):

@@ -10,8 +10,9 @@ message to match an approved sender. The default is ``false``. Mailu accepts
 regardless of case. Approve the canonical address of each forwarding mailbox
 with your relay.
 
-Use the matching Admin and Postfix images from the fork release. Both
-components use the same Mailu instance secret to authenticate queue routes.
+Use the matching Admin and Postfix images from the fork release. Upgrade
+both components before enabling the mode. Both use the same Mailu instance
+secret to authenticate queue routes.
 
 Set ``RELAYHOST`` and the relay's usual SMTP authentication and TLS settings.
 Mailu queues rewritten messages for the existing Postfix delivery routes.
@@ -21,6 +22,12 @@ defers rewritten external forwarding branches. Disabling the mode restores
 standard forwarding for new arrivals and allows previously queued branches
 to finish.
 
+For a rollback to an older Postfix image, disable the mode first. Check the
+Postfix queue with ``postqueue -p`` and wait until no recipient at
+``mailbox-forward.mailu.invalid`` remains before replacing the Postfix image.
+Keep Mailu's recipient access check for that internal domain when overriding
+``smtpd_recipient_restrictions``.
+
 Mailu continues to use each mailbox's existing forwarding settings and
 retains an unchanged local copy when the mailbox is configured to keep one.
 Each external copy uses the canonical mailbox address in both SMTP MAIL FROM
@@ -29,6 +36,8 @@ and To contain the corresponding forwarding destination. Mailu preserves the
 subject and MIME body, including HTML, attachments, and inline images. It
 replaces the outer addressing and removes old authentication headers and
 signatures before processing the new message through the mail filter.
+When two mailboxes forward the same arrival to a shared destination, each
+mailbox sends its own copy under its own address.
 
 Reply uses the original message's valid Reply-To, or its valid From if there
 is no usable Reply-To. When both are unusable, Mailu omits Reply-To. A reply

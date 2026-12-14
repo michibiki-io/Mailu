@@ -78,14 +78,13 @@ def prepare_message(raw, route, key):
     addresses = [route.mailbox, route.recipient, *(address.addr_spec for address in reply_to)]
     require_utf8 = any(not address.isascii() for address in addresses)
     rendered = headers.as_bytes(policy=policy.SMTP.clone(utf8=require_utf8, refold_source="none"))
-    return rendered + body.replace(b"\n", b"\r\n")
+    return rendered + body.replace(b"\n", b"\r\n"), require_utf8
 
 
-def _submit(client_type, host, port, sender, recipient, message):
+def _submit(client_type, host, port, sender, recipient, message, require_utf8=False):
     client = client_type(host, port, timeout=30)
     try:
-        head = message.split(b"\r\n\r\n", 1)[0]
-        options = ["SMTPUTF8"] if not (sender + recipient).isascii() or not head.isascii() else []
+        options = ["SMTPUTF8"] if require_utf8 or not (sender + recipient).isascii() else []
         if not message.isascii():
             options.append("BODY=8BITMIME")
         client.sendmail(sender, [recipient], message, mail_options=options)
@@ -95,15 +94,18 @@ def _submit(client_type, host, port, sender, recipient, message):
 
 
 def deliver(route, key, sender, raw, front, relay_configured):
-    message = prepare_message(raw, route, key) if sender else None
-    if message is None:
+    prepared = prepare_message(raw, route, key) if sender else None
+    if prepared is None:
         if route.local_delivery:
             _submit(smtplib.LMTP, front, 2525, sender, route.local_delivery, raw.replace(b"\n", b"\r\n"))
     elif not relay_configured:
         print("4.3.5 FORWARD_AS_MAILBOX requires RELAYHOST")
         return os.EX_TEMPFAIL
     else:
-        _submit(smtplib.SMTP, "127.0.0.1", SUBMISSION_PORT, route.mailbox, route.recipient, message)
+        message, require_utf8 = prepared
+        _submit(
+            smtplib.SMTP, "127.0.0.1", SUBMISSION_PORT, route.mailbox, route.recipient, message, require_utf8
+        )
     return os.EX_OK
 
 
@@ -116,7 +118,16 @@ def main():
     args = parser.parse_args()
 
     try:
-        key = bytes.fromhex(Path(KEY_PATH).read_text())
+        key_text = Path(KEY_PATH).read_text()
+    except FileNotFoundError:
+        print("4.3.5 Mailbox forwarding requires a shared SECRET_KEY or SECRET_KEY_FILE in Postfix")
+        return os.EX_TEMPFAIL
+    except OSError:
+        print("4.3.5 Mailbox forwarding key is unreadable")
+        return os.EX_TEMPFAIL
+
+    try:
+        key = bytes.fromhex(key_text)
         route = ForwardingRoute.from_queue_address(args.route, key)
         return deliver(route, key, args.sender, sys.stdin.buffer.read(), args.front, args.relay_configured == "yes")
     except smtplib.SMTPRecipientsRefused as error:
@@ -127,7 +138,7 @@ def main():
         print("5.6.0 Invalid mailbox forwarding route or message headers")
         return os.EX_DATAERR
     except OSError:
-        print("4.3.0 Mailbox forwarding submission unavailable")
+        print("4.3.0 Mailbox forwarding delivery service unavailable")
         return os.EX_TEMPFAIL
 
     if 500 <= code < 600:
