@@ -12,7 +12,7 @@ RUN set -euxo pipefail \
       'postfix>=3.9.12-r0' 'postfix-pcre>=3.9.12-r0'
 
 COPY conf/ /conf/
-COPY start.py /
+COPY start.py mailbox_forward.py /
 
 RUN echo $VERSION >/version
 

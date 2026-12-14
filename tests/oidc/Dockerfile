@@ -4,7 +4,8 @@ COPY tests/oidc/requirements.txt /tmp/oidc-requirements.txt
 RUN /app/venv/bin/pip install --no-cache-dir -r /tmp/oidc-requirements.txt
 COPY core/admin /app
 COPY core/base/libs/socrate/socrate/web.py /tests/support/socrate/web.py
-RUN cp /tests/support/socrate/web.py "$(/app/venv/bin/python -c 'import socrate; print(next(iter(socrate.__path__)))')/web.py"
+COPY core/base/libs/socrate/socrate/mailbox_forward.py /tests/support/socrate/mailbox_forward.py
+RUN cp /tests/support/socrate/*.py "$(/app/venv/bin/python -c 'import socrate; print(next(iter(socrate.__path__)))')/"
 COPY tests/oidc /tests/oidc
 COPY core/base/requirements-prod.txt core/base/requirements-dev.txt /tests/dependencies/
 COPY docs/oidc.rst /tests/oidc.rst

@@ -2,6 +2,7 @@
 
 import os
 import glob
+import grp
 import shutil
 import multiprocessing
 import sys
@@ -9,12 +10,22 @@ import re
 
 from podop import run_server
 from socrate import system, conf
+from socrate.mailbox_forward import KEY_NAME, KEY_PATH, ROUTE_DOMAIN, SUBMISSION_PORT
 
-env = system.set_env(log_filters=[
-    rb'(dis)?connect from localhost\[(\:\:1|127\.0\.0\.1)\]( quit=1 commands=1)?$',
-    rb'haproxy read\: short protocol header\: QUIT$',
-    rb'discarding EHLO keywords\: PIPELINING$'
-])
+env = system.set_env(
+    required_secrets=[KEY_NAME] if ('SECRET_KEY' in os.environ or 'SECRET_KEY_FILE' in os.environ) else [],
+    log_filters=[
+        rb'(dis)?connect from localhost\[(\:\:1|127\.0\.0\.1)\]( quit=1 commands=1)?$',
+        rb'haproxy read\: short protocol header\: QUIT$',
+        rb'discarding EHLO keywords\: PIPELINING$'
+    ]
+)
+
+if key := env.get(f'{KEY_NAME}_KEY'):
+    with os.fdopen(os.open(KEY_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as key_file:
+        os.fchown(key_file.fileno(), 0, grp.getgrnam('mailu').gr_gid)
+        os.fchmod(key_file.fileno(), 0o640)
+        key_file.write(key)
 
 os.system("flock -n /queue/pid/master.pid rm /queue/pid/master.pid")
 
@@ -51,7 +62,8 @@ def is_valid_postconf_line(line):
 if 'RELAYNETS' in os.environ:
     os.environ["RELAYNETS"] = re.sub(r'([0-9a-fA-F]+:[0-9a-fA-F:]+)/', '[\\1]/', os.environ["RELAYNETS"])
 
-context = dict(os.environ, DEFER_ON_TLS_ERROR=env.get('DEFER_ON_TLS_ERROR', True))
+context = dict(os.environ, DEFER_ON_TLS_ERROR=env.get('DEFER_ON_TLS_ERROR', True),
+               MAILBOX_FORWARD_DOMAIN=re.escape(ROUTE_DOMAIN), MAILBOX_FORWARD_PORT=SUBMISSION_PORT)
 
 for postfix_file in glob.glob("/conf/*.cf"):
     conf.jinja(postfix_file, context, os.path.join("/etc/postfix", os.path.basename(postfix_file)))

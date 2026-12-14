@@ -26,6 +26,8 @@ jobs:
         uses: docker/setup-buildx-action@v4
       - name: Test release selection and non-publishing image plans
         run: python3 -m unittest discover -s tests/release -v
+      - name: Test mailbox forwarding message construction
+        run: PYTHONPATH=core/base/libs/socrate python3 -m unittest discover -s tests/forwarding -v
       - name: Check GitHub Actions workflows
         env:
           ACTIONLINT_VERSION: '1.7.12'
@@ -82,7 +84,7 @@ jobs:
           UPSTREAM_ADMIN_IMAGE: ${{ steps.upstream.outputs.upstream_admin_image }}
         run: |
           docker buildx bake -f tests/build-ci.hcl --load --progress plain \
-            --set admin.contexts.base=target:base
+            --set admin.contexts.base=target:base --set smtp.contexts.base=target:base
       - name: Test rendered configuration, webmail, OIDC and mail proxy
         run: bash tests/images/smoke.sh
       - name: Build and verify the upstream Rspamd backport locally
@@ -98,6 +100,9 @@ jobs:
               printf "%s\n" "$packages" | grep -Fx "$package-3.8.4-r1"
             done
           '
+      - name: Test mailbox forwarding with an authenticated SMTP relay
+        if: github.event_name == 'pull_request'
+        run: bash tests/forwarding/smoke.sh
 
   oidc-regression:
     runs-on: ubuntu-latest

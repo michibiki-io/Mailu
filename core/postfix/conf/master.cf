@@ -15,6 +15,17 @@ outclean  unix n       -       n       -       0       cleanup
   -o header_checks=pcre:/etc/postfix/outclean_header_filter.cf
   -o nested_header_checks=
 
+# Queue-only forwarding transport and private submission for rebuilt messages.
+mailbox-forward unix -  n       n       -       -       pipe
+  flags=q null_sender= user=mailu argv=/app/venv/bin/python /mailbox_forward.py
+  --sender=${sender} --route=${recipient} --front={{ FRONT_ADDRESS }}
+  --relay-configured={{ 'yes' if RELAYHOST|default('')|trim else 'no' }}
+127.0.0.1:{{ MAILBOX_FORWARD_PORT }} inet n - n - - smtpd
+  -o receive_override_options=no_address_mappings
+  -o smtpd_client_restrictions=permit_mynetworks,reject
+  -o smtpd_relay_restrictions=permit_mynetworks,reject
+  -o milter_macro_defaults=auth_authen=mailbox-forward
+
 # Polite policy
 polite      unix  -       -       n       -       -       smtp
   -o syslog_name=postfix-polite

@@ -1,0 +1,6 @@
+smtp_host_lookup = native
+smtp_dns_support_level = disabled
+smtp_tls_policy_maps =
+queue_run_delay = 2s
+minimal_backoff_time = 2s
+maximal_backoff_time = 4s
