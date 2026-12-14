@@ -170,10 +170,10 @@ subpath. Set `FORWARD_AS_MAILBOX` in the instance environment to enable
 [mailbox-identity forwarding](https://github.com/michibiki-io/Mailu/blob/{head}/docs/mailbox-forwarding.rst).
 Use upstream `{upstream}` images for the other Mailu components.
 
-For rollback, restore the component image references, `mailuVersion`, the ingress,
-the OIDC callback registration, and the environment from the previous deployment.
-If mailbox-identity forwarding is enabled, disable it and drain its queue
-branches before restoring the previous Postfix image.
+For rollback, first disable mailbox-identity forwarding and drain its queue
+branches if the mode is enabled. Then restore the component image references,
+`mailuVersion`, the ingress, the OIDC callback registration, and the environment
+from the previous deployment.
 See [deployment examples](https://github.com/michibiki-io/Mailu/blob/{head}/docs/web-subpath.rst).
 """
 

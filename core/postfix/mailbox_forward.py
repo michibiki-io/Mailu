@@ -13,7 +13,7 @@ from email.headerregistry import Address
 from email.parser import BytesHeaderParser
 from pathlib import Path
 
-from socrate.mailbox_forward import ForwardingRoute, KEY_PATH, SUBMISSION_PORT
+from socrate.mailbox_forward import ForwardingRoute, InvalidRouteSignature, KEY_PATH, SUBMISSION_PORT
 
 
 HISTORY_HEADER = "X-Mailu-Forwarded"
@@ -134,6 +134,9 @@ def main():
         code, _ = next(iter(error.recipients.values()))
     except smtplib.SMTPResponseException as error:
         code = error.smtp_code
+    except InvalidRouteSignature:
+        print("4.3.5 Mailbox forwarding route signature does not match the instance key")
+        return os.EX_TEMPFAIL
     except (ValueError, HeaderParseError):
         print("5.6.0 Invalid mailbox forwarding route or message headers")
         return os.EX_DATAERR

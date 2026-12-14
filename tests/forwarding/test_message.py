@@ -1,6 +1,7 @@
 """Focused tests for Mailu's mailbox-forwarding worker."""
 
 import importlib.util
+import tempfile
 import unittest
 from email import policy
 from email.parser import BytesParser
@@ -101,6 +102,16 @@ class ForwardingMessageTests(unittest.TestCase):
         twice_forwarded, _ = WORKER.prepare_message(wire, other, KEY)
         self.assertIsNone(WORKER.prepare_message(twice_forwarded.replace(b"\r\n", b"\n"), ROUTE, KEY))
         self.assertIsNotNone(WORKER.prepare_message(wire.replace(b"hello", b"different"), ROUTE, KEY))
+
+    def test_mismatched_instance_key_defers_the_branch(self):
+        argv = ["mailbox_forward.py", "--sender=original@source.example",
+                f"--route={ROUTE.queue_address(KEY)}", "--front=front", "--relay-configured=yes"]
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "forwarding.key"
+            key_path.write_text(b"different instance key".hex())
+            with patch.object(WORKER, "KEY_PATH", key_path), patch.object(WORKER.sys, "argv", argv):
+                with patch("builtins.print"):
+                    self.assertEqual(WORKER.main(), WORKER.os.EX_TEMPFAIL)
 
     @patch.object(WORKER, "_submit")
     def test_null_sender_and_local_fallback(self, submit):

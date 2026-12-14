@@ -23,7 +23,7 @@ def forwarding_destinations(user, local_address, destinations, keep):
             continue
         if models.Domain.query.get(domain):
             internal.append(destination)
-            local_addresses.add(_ascii_domain(f"{localpart}@{domain}"))
+            local_addresses.add(_ascii_domain(f"{localpart}@{domain}").lower())
         else:
             external.append(_ascii_domain(destination))
 
@@ -33,7 +33,7 @@ def forwarding_destinations(user, local_address, destinations, keep):
     mailbox = _ascii_domain(user.email)
     retained_address = _ascii_domain(local_address)
     # Only one external branch may store a copy if forwarding is suppressed.
-    has_local_copy = keep or bool(local_addresses.intersection((mailbox, retained_address)))
+    has_local_copy = keep or bool(local_addresses.intersection((mailbox.lower(), retained_address.lower())))
     local_delivery = "" if has_local_copy else retained_address
     for recipient in dict.fromkeys(external):
         internal.append(ForwardingRoute(mailbox, recipient, local_delivery))

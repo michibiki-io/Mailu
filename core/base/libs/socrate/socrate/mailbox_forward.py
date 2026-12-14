@@ -13,6 +13,10 @@ KEY_PATH = "/etc/postfix/mailbox-forward.key"
 TAG_SIZE = 16
 
 
+class InvalidRouteSignature(ValueError):
+    """The queue record could not be authenticated with the instance key."""
+
+
 @dataclass(frozen=True)
 class ForwardingRoute:
     mailbox: str
@@ -36,5 +40,5 @@ class ForwardingRoute:
         tag, payload = raw[:TAG_SIZE], raw[TAG_SIZE:]
         expected = hmac.digest(key, b"route\0" + payload, "sha256")[:TAG_SIZE]
         if not hmac.compare_digest(tag, expected):
-            raise ValueError("invalid forwarding route signature")
+            raise InvalidRouteSignature("invalid forwarding route signature")
         return cls(*json.loads(payload))

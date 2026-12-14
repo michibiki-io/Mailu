@@ -25,8 +25,14 @@ to finish.
 For a rollback to an older Postfix image, disable the mode first. Check the
 Postfix queue with ``postqueue -p`` and wait until no recipient at
 ``mailbox-forward.mailu.invalid`` remains before replacing the Postfix image.
-Keep Mailu's recipient access check for that internal domain when overriding
-``smtpd_recipient_restrictions``.
+Follow the same disable and drain sequence before rotating the shared
+instance secret.
+
+When overriding ``smtpd_recipient_restrictions``, keep the internal route
+address check ``check_recipient_access pcre:/etc/postfix/mailbox_forward_access.cf``.
+Postfix can include the internal route address in a delivery report if
+processing fails before reinjection. The address contains the selected
+recipients in a signed base32 record.
 
 Mailu continues to use each mailbox's existing forwarding settings and
 retains an unchanged local copy when the mailbox is configured to keep one.
