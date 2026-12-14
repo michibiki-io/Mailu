@@ -1,5 +1,6 @@
 from mailu import models, utils
 from mailu.internal import internal
+from mailu.internal import mailbox_forward
 from flask import current_app as app
 
 import flask
@@ -46,8 +47,10 @@ def postfix_alias_map(alias):
     localpart, domain_name = models.Email.resolve_domain(alias)
     if localpart is None:
         return flask.jsonify(domain_name)
-    if destinations := models.Email.resolve_destination(localpart, domain_name):
-        return flask.jsonify(",".join(idna_encode(destinations)))
+    expand = mailbox_forward.forwarding_destinations if app.config['FORWARD_AS_MAILBOX'] is True else None
+    if destinations := models.Email.resolve_destination(localpart, domain_name, expand_forwarding=expand):
+        if queued := ",".join(mailbox_forward.queue_destinations(destinations)):
+            return flask.jsonify(queued)
     return flask.abort(404)
 
 @internal.route("/postfix/transport/<path:email>")

@@ -1,0 +1,65 @@
+services:
+  admin:
+    image: ${MAILU_FORWARD_ADMIN_IMAGE:-mailu-test/mailu-admin:local}
+    entrypoint: [python3, /fixture/admin.py]
+    environment:
+      - SECRET_KEY=fixture-only-mailbox-forward-key
+      - DOMAIN=mail.example
+      - HOSTNAMES=mail.mail.example
+      - FORWARD_AS_MAILBOX
+      - RECIPIENT_DELIMITER=+
+      - DISABLE_STATISTICS=true
+      - SQLALCHEMY_DATABASE_URI=sqlite:////tmp/mailu-forward.db
+      - PYTHONPATH=/app
+      - MEMORY_SESSIONS=true
+    volumes:
+      - .:/fixture:ro
+  smtp:
+    image: ${MAILU_FORWARD_POSTFIX_IMAGE:-mailu-test/mailu-postfix:local}
+    environment:
+      SECRET_KEY: fixture-only-mailbox-forward-key
+      DOMAIN: mail.example
+      HOSTNAMES: mail.mail.example
+      SUBNET: 172.30.247.0/24
+      RECIPIENT_DELIMITER: "+"
+      RELAYHOST: "[relay]:2526"
+      RELAYUSER: relay
+      RELAYPASSWORD: fixture-only-password
+      OUTBOUND_TLS_LEVEL: encrypt
+      MESSAGE_SIZE_LIMIT: 5000000
+    volumes:
+      - ./postfix.cf:/overrides/postfix.cf:ro
+  antispam:
+    image: ${MAILU_FORWARD_RSPAMD_IMAGE:-mailu-test/mailu-rspamd:local}
+    environment:
+      SUBNET: 172.30.247.0/24
+      ANTIVIRUS: none
+      SCAN_MACROS: "false"
+  redis:
+    image: redis:alpine
+  relay:
+    image: ${MAILU_FORWARD_POSTFIX_IMAGE:-mailu-test/mailu-postfix:local}
+    entrypoint: [python3, /fixture/peer.py]
+    environment:
+      - FORWARD_AS_MAILBOX
+    volumes:
+      - .:/fixture:ro
+      - state:/state
+      - ${MAILU_FORWARD_TLS_DIR:?}:/tls:ro
+    networks:
+      default:
+        aliases: [front]
+  check:
+    image: ${MAILU_FORWARD_POSTFIX_IMAGE:-mailu-test/mailu-postfix:local}
+    entrypoint: [python3, /fixture/delivery.py]
+    volumes:
+      - .:/fixture:ro
+      - state:/state
+volumes:
+  state:
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.247.0/24

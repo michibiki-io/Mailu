@@ -22,7 +22,9 @@ class PublicationTest(unittest.TestCase):
                 plan = json.loads(subprocess.check_output(
                     ["docker", "buildx", "bake", "-f", "tests/build-ci.hcl", "--print"],
                     cwd=ROOT, env=env, text=True, stderr=subprocess.DEVNULL))
-                self.assertEqual(plan["group"]["default"]["targets"], ["admin", "front", "webmail"])
+                self.assertCountEqual(plan["group"]["default"]["targets"], ["admin", "front", "smtp", "webmail"])
+                self.assertEqual(plan["target"]["smtp"]["platforms"], platforms.split(","))
+                self.assertIn("ghcr.io/fork/mailu-postfix:2024.06-build-123", plan["target"]["smtp"]["tags"])
                 for target, image, distro in WEB_TARGETS:
                     self.assertEqual(plan["target"][target]["platforms"], platforms.split(","))
                     self.assertIn(f"ghcr.io/fork/mailu-{image}:2024.06-build-123",

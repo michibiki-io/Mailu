@@ -88,6 +88,10 @@ The ``RELAYHOST`` is an optional address to use as a smarthost for all outgoing
 mail in following format: ``[HOST]:PORT``. ``RELAYUSER`` and ``RELAYPASSWORD``
 can be used when authentication is required.
 
+Set :ref:`FORWARD_AS_MAILBOX <mailbox-forwarding>` when your relay requires the
+envelope sender and From header of an automatic forward to match an approved
+Mailu mailbox.
+
 By default postfix uses "opportunistic TLS" for outbound mail. This can be changed
 by setting ``OUTBOUND_TLS_LEVEL`` to ``encrypt`` or ``secure``. This setting is
 highly recommended if you are using a relayhost that supports TLS but discouraged

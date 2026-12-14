@@ -6,12 +6,13 @@ import time
 import logging as log
 import sys
 from socrate import system
+from socrate.mailbox_forward import KEY_NAME
 
 os.system("chown mailu:mailu -R /dkim")
 os.system("find /data | grep -v /fetchmail | xargs -n1 chown mailu:mailu")
 system.drop_privs_to('mailu')
 
-system.set_env(['SECRET'])
+system.set_env(['SECRET', KEY_NAME])
 
 os.system("flask mailu advertise")
 os.system("flask db upgrade")

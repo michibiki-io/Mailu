@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the fork's matching Web UI image set and GitHub release."""
+"""Publish the fork's matching image set and GitHub release."""
 import base64
 from dataclasses import dataclass
 import json
@@ -14,7 +14,8 @@ from urllib.request import Request, urlopen
 from upstream_version import run
 
 
-COMPONENTS = ("mailu-admin", "mailu-nginx", "mailu-webmail")
+COMPONENTS = ("mailu-admin", "mailu-nginx", "mailu-webmail", "mailu-postfix")
+LAST_WEB_ONLY_RELEASE = (79, 5)
 PLATFORMS = {("linux", "amd64"), ("linux", "arm64")}
 BRANCH = "2024.06"
 REVISION_KEY = "org.opencontainers.image.revision"
@@ -103,18 +104,22 @@ class ReleasePlan:
 
 def choose_revision(upstream, head, image_tags, tags, releases, inspect=inspect_revision):
     pattern = re.compile(re.escape(upstream) + r"-r([1-9][0-9]*)")
+    upstream_patch = int(upstream.rsplit(".", 1)[1])
     occupied = set(tags) | set(releases)
     for published in image_tags.values():
         occupied.update(published)
     revisions = sorted((int(match[1]), name) for name in occupied
                        if (match := pattern.fullmatch(name)))
     matching = []
-    for _, tag in revisions:
+    for revision, tag in revisions:
         present = [image for image, names in image_tags.items() if tag in names]
         owners = {inspect(f"{image}:{tag}") for image in present}
         tagged = tag in tags
         released = tag in releases
         complete = len(present) == len(COMPONENTS)
+        if tagged and tags[tag] != head and (upstream_patch, revision) <= LAST_WEB_ONLY_RELEASE:
+            # Fixed revisions published before Postfix joined the fork image set.
+            complete = all(image in present for image in image_tags if not image.endswith("/mailu-postfix"))
         if (released and (not releases[tag] or not tagged)) or (tagged and not complete):
             raise RuntimeError(f"Incomplete or unexpected GitHub metadata for {tag}")
         if tagged:
@@ -159,12 +164,16 @@ The following images ship as a set for Linux amd64 and arm64:
 {references}
 
 Set the official Helm chart's `mailuVersion` to `{upstream}` and override the
-repositories and tags of front, admin, and webmail using the references above.
+repositories and tags of front, admin, webmail, and postfix using the references above.
 Set `WEB_BASE_PATH` through each component's `extraEnvVars` to enable a
-subpath. Use upstream `{upstream}` images for the other Mailu components.
+subpath. Set `FORWARD_AS_MAILBOX` in the instance environment to enable
+[mailbox-identity forwarding](https://github.com/michibiki-io/Mailu/blob/{head}/docs/mailbox-forwarding.rst).
+Use upstream `{upstream}` images for the other Mailu components.
 
-For rollback, restore all three image references, `mailuVersion`, the ingress,
-the OIDC callback registration, and the environment from the previous deployment.
+For rollback, first disable mailbox-identity forwarding and drain its queue
+branches if the mode is enabled. Then restore the component image references,
+`mailuVersion`, the ingress, the OIDC callback registration, and the environment
+from the previous deployment.
 See [deployment examples](https://github.com/michibiki-io/Mailu/blob/{head}/docs/web-subpath.rst).
 """
 

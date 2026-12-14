@@ -41,6 +41,18 @@ class ForkReleaseTest(unittest.TestCase):
         self.assertEqual(self.plan([(f'{BASE}-r8', IMAGES, PREVIOUS)], upstream='2024.06.72'),
                          release.ReleasePlan('2024.06.72-r1', IMAGES))
 
+    @patch.object(release, 'is_ancestor', return_value=True)
+    def test_first_postfix_release_can_follow_web_only_release(self, ancestor):
+        upstream = '2024.06.79'
+        tag = f'{upstream}-r5'
+        self.assertEqual(
+            self.plan([(tag, IMAGES[:-1], PREVIOUS)], {tag: PREVIOUS}, {tag: True}, upstream=upstream),
+            release.ReleasePlan(f'{upstream}-r6', IMAGES),
+        )
+        current = f'{upstream}-r6'
+        with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
+            self.plan([(current, IMAGES[:-1], PREVIOUS)], {current: PREVIOUS}, upstream=upstream)
+
     def test_resume_partial_publication_for_live_commit(self):
         tag = f'{BASE}-r1'
         self.assertEqual(self.plan([(tag, IMAGES[:1], HEAD)]), release.ReleasePlan(tag, IMAGES[1:]))
