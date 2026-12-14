@@ -35,8 +35,7 @@ class Peer(StreamRequestHandler):
                 self.reply(b"250-mail.example")
                 if relay:
                     self.reply(b"250-AUTH PLAIN" if tls else b"250-STARTTLS")
-                self.reply(b"250-8BITMIME")
-                self.reply(b"250 SMTPUTF8")
+                self.reply(b"250 8BITMIME")
             elif verb.upper() == b"STARTTLS" and relay and not tls:
                 self.reply(b"220 Start TLS")
                 self.rfile.close()

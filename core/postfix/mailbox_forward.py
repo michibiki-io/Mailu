@@ -29,10 +29,12 @@ REMOVED_HEADERS = {
 
 def _reply_addresses(headers, name):
     try:
-        fields = headers.get_all(name, [])
+        fields = [value for header, value in headers.raw_items() if header.lower() == name.lower()]
         if len(fields) != 1:
             return ()
-        field = fields[0]
+        # The byte parser represents raw UTF-8 in header source with surrogates.
+        value = fields[0].encode("utf-8", "surrogateescape").decode("utf-8")
+        field = headers.policy.header_fetch_parse(name, value)
         if any(not isinstance(defect, NonASCIILocalPartDefect) for defect in field.defects):
             return ()
         if all(address.username and address.domain for address in field.addresses):
@@ -73,7 +75,9 @@ def prepare_message(raw, route, key):
         headers["Reply-To"] = reply_to
     for value in [*history, history_tag]:
         headers[HISTORY_HEADER] = value
-    rendered = headers.as_bytes(policy=policy.SMTPUTF8.clone(refold_source="none"))
+    addresses = [route.mailbox, route.recipient, *(address.addr_spec for address in reply_to)]
+    require_utf8 = any(not address.isascii() for address in addresses)
+    rendered = headers.as_bytes(policy=policy.SMTP.clone(utf8=require_utf8, refold_source="none"))
     return rendered + body.replace(b"\n", b"\r\n")
 
 

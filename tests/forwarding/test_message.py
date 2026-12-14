@@ -73,6 +73,19 @@ class ForwardingMessageTests(unittest.TestCase):
         raw = WORKER.prepare_message(b"From: original@source.example\nSubject: empty\n", ROUTE, KEY)
         self.assertTrue(raw.endswith(b"\r\n\r\n"))
 
+    def test_international_display_name_does_not_require_smtputf8(self):
+        data = original().replace(b"Original <", b"=?utf-8?q?Jos=C3=A9?= <")
+        raw = WORKER.prepare_message(data, ROUTE, KEY)
+        self.assertTrue(raw.isascii())
+        mail = BytesParser(policy=policy.default).parsebytes(raw)
+        self.assertEqual(mail["Reply-To"].addresses[0].display_name, "José")
+        self.assertEqual(mail["Reply-To"].addresses[0].addr_spec, "alice@sender.example")
+
+    def test_international_reply_address_uses_smtputf8(self):
+        raw = WORKER.prepare_message(original("Reply-To: 日本語 <返信@reply.example>\n".encode()), ROUTE, KEY)
+        mail = BytesParser(policy=policy.default).parsebytes(raw)
+        self.assertEqual(str(mail["Reply-To"]), "日本語 <返信@reply.example>")
+
     def test_authenticated_route_and_loop_history(self):
         address = ROUTE.queue_address(KEY)
         self.assertEqual(ForwardingRoute.from_queue_address(address.upper(), KEY), ROUTE)

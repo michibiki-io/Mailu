@@ -115,9 +115,10 @@ def enabled():
         assert 500 <= error.smtp_code < 600 and b"Forbidden attachment extension" in error.smtp_error, error
     else:
         raise AssertionError("inbound filter accepted a forbidden attachment")
-    inject("keep", ["alias@mail.example"], reply_to="thread@reply.example")
+    inject("keep", ["alias@mail.example"], reply_to="José <thread@reply.example>")
     first = wait_for(lambda: matching(subject="keep", relay=True, recipient="answer@outside.example", status=250))[0]
     check_copy(first, "keep@mail.example", "answer@outside.example", "thread@reply.example")
+    assert first["mail"]["Reply-To"].addresses[0].display_name == "José"
     wait_for(lambda: matching(subject="keep", relay=True, recipient="temp@outside.example", status=451))
     for recipient in ("keep@mail.example", "local@mail.example"):
         stored = wait_for(lambda: matching(subject="keep", relay=False, recipient=recipient))[0]
