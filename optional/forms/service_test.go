@@ -293,6 +293,30 @@ func TestConcurrencyAndReservation(t *testing.T) {
 	}
 }
 
+func TestSubmissionReservesTimeToReleaseKey(t *testing.T) {
+	if os.Getenv("TEST_REDIS") == "" {
+		t.Skip("use tests/forms/unit.sh")
+	}
+	cfg, issuer, _ := fixture(t)
+	s := start(t, cfg, issuer)
+	started := time.Now()
+	s.deliver = func(ctx context.Context, _ *Mail, _ []byte) outcome {
+		deadline, ok := ctx.Deadline()
+		if !ok || !deadline.Before(started.Add(29*time.Second)) {
+			t.Error("SMTP uses the reservation's remaining Redis update time")
+		}
+		return rejected
+	}
+	values := map[string]string{"email": "fixture@example.org", "message": "configuration test"}
+	if got := s.submit(s.Forms[0], "release-budget", values); got.code != 503 {
+		t.Fatalf("first submission = %d", got.code)
+	}
+	s.deliver = func(context.Context, *Mail, []byte) outcome { return accepted }
+	if got := s.submit(s.Forms[0], "release-budget", values); got.code != 200 {
+		t.Fatalf("retry after definitive failure = %d", got.code)
+	}
+}
+
 func TestRulesAndDefaults(t *testing.T) {
 	cfg, server, _ := fixture(t)
 	cfg = strings.Replace(cfg, "validation:\n  required:", `validation:

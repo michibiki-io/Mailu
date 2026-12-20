@@ -25,8 +25,8 @@ With base ``/services/mail``, prepend that base once. Use slash-separated
 nonempty ASCII alphanumeric, underscore or hyphen segments with a leading
 slash and no trailing slash. Keep the mount clear of Mailu routes. Front
 skips an invalid mount or one that overlaps a reserved Mailu route.
-Choose an unused prefix if you have custom nginx locations in
-``/overrides``.
+If a custom nginx location in ``/overrides`` conflicts at startup, front
+keeps the working configuration with the Forms mount unregistered.
 
 Resolve the returned ``apiBasePath`` against the API origin. Append
 ``/validate`` or ``/sendmail`` and POST an application/json object of strings.
@@ -152,7 +152,8 @@ CA signing keys offline. Create two directories outside the repository.
   ``redis://forms-store:6379/0`` for the isolated examples.
   Ensure UID 65532 can read the mounted client files. Restrict host access.
 
-For Compose place forms.yaml beside the two directories. Set FORMS_DIR
+For Compose place forms.yaml and the example rspamd-logging.inc beside
+the two directories. Set FORMS_DIR
 to that absolute directory, export DOMAIN, FORK_TAG and shared web paths,
 then merge with the existing instance. Check that the example subnet is
 unused and the Mailu network is named default in Compose. Keep one Forms
@@ -170,6 +171,7 @@ replaces lists. With the intended namespace and context selected::
     kubectl create configmap forms-config --from-file="$FORMS_DIR/forms.yaml"
     kubectl create secret generic forms-client --from-file="$FORMS_DIR/client"
     kubectl create secret generic forms-server --from-file="$FORMS_DIR/server"
+    kubectl create configmap forms-rspamd-logging --from-file=logging.inc=optional/forms/examples/rspamd-logging.inc
     kubectl apply -f optional/forms/examples/resources.yaml
     helm upgrade --install mailu mailu/mailu --version 2.8.0 -f instance.yaml \
       -f optional/forms/examples/helm.yaml --set subnet="$POD_CIDR"
@@ -185,6 +187,11 @@ errors leave existing front readiness independent. A missing image, mount
 failure, crash or Pod restart may remove the Pod from service. Recreate
 workloads after changes. For rollback disable Forms first, allow in-flight
 work to finish and retain Redis through the result lookup window.
+
+Both deployment overlays apply a Rspamd logging override at warning level
+without message-level details. This is shared by the installation's spam
+scanner. Message scanning and spam actions continue to run. If the scanner
+already has an override for logging.inc, merge the settings into that file.
 
 Build and verification
 ----------------------

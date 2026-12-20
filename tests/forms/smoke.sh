@@ -35,6 +35,10 @@ sed -e 's/auth.example.com/issuer:8443/' -e 's/bounces@example.com/Local@MAIL.EX
 "${compose[@]}" run --rm --no-deps check offline
 "${compose[@]}" up -d forms
 "${compose[@]}" run --rm --no-deps check direct
+if "${compose[@]}" logs --no-color antispam | grep -F 'guest@example.org' >/dev/null; then
+    echo 'The scanner logged the synthetic visitor address' >&2
+    exit 1
+fi
 "${compose[@]}" exec -T forms /forms health
 "${compose[@]}" exec -T forms /forms metrics
 "${compose[@]}" exec -T webfront sh -ec '
@@ -51,6 +55,10 @@ for WEB_BASE_PATH in /mailu /nested/mail; do
     "${compose[@]}" up -d --no-deps webfront forms
     "${compose[@]}" run --rm --no-deps check external "$WEB_BASE_PATH"
 done
+printf 'location %s/forms/ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
+"${compose[@]}" restart webfront
+"${compose[@]}" run --rm --no-deps check disabled_override "$WEB_BASE_PATH"
+rm "$dir/overrides/forms.conf"
 export FORMS_TEST_FRONT_ENABLED=false FORMS_TEST_ROOT_REDIRECT=/fallback
 "${compose[@]}" up -d --no-deps webfront
 "${compose[@]}" run --rm --no-deps check disabled "$WEB_BASE_PATH"

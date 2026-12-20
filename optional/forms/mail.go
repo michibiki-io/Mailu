@@ -60,7 +60,7 @@ func (f *Form) render(values map[string]string) ([]byte, error) {
 	// Base64 keeps typical Japanese names in one encoded word. Some
 	// address parsers retain whitespace between adjacent encoded words.
 	if encoded := mime.BEncoding.Encode("UTF-8", name); encoded != name {
-		from = encoded + " <" + m.From + ">"
+		from = encoded + " " + (&mail.Address{Address: m.From}).String()
 	}
 	subject := mime.BEncoding.Encode("UTF-8", value(translation.Subject, m.Subject))
 	fmt.Fprintf(&b, "Date: %s\r\nMessage-ID: <%s@%s>\r\nFrom: %s\r\nTo: %s\r\nSubject: %s\r\n", now.Format(time.RFC1123Z), rand.Text(), domain(m.From), from, strings.Join(m.Recipients, ",\r\n "), subject)
@@ -97,7 +97,7 @@ func (s *Service) smtp(ctx context.Context, m *Mail, msg []byte) outcome {
 func (s *Service) transaction(ctx context.Context, conn net.Conn, m *Mail, msg []byte) outcome {
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
-	if conn.SetDeadline(deadline.Add(-2*time.Second)) != nil {
+	if conn.SetDeadline(deadline) != nil {
 		return rejected
 	}
 	c, e := smtp.NewClient(conn, s.tls.ServerName)

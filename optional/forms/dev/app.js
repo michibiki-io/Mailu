@@ -2,6 +2,17 @@
 const form = document.querySelector("#contact-form");
 const statusBox = document.querySelector("[role=status]");
 const translations = new Map();
+const responseMessages = new Map([
+  [400, "Review the entered values and try again."],
+  [401, "Obtain a valid token for this operation and try again."],
+  [403, "This site or token is not allowed to perform this operation."],
+  [409, "This submission is pending, its result is unknown, or its contents differ. Use the same attempt to check an unchanged inquiry."],
+  [413, "The request is too large. Shorten the input and try again."],
+  [415, "The server requires an application/json request."],
+  [429, "Too many requests. Wait before trying again."],
+  [500, "The service could not process the request."],
+  [503, "The service is temporarily unavailable."],
+]);
 let fields = [];
 let api;
 let attempt;
@@ -108,20 +119,31 @@ async function run(action) {
     const response = await fetch(api + "/" + action, {
       method: "POST", body, headers, redirect: "error", credentials: "omit"
     });
-    const result = await response.json();
+    const contentType = response.headers.get("Content-Type") || "";
+    const result = contentType.toLowerCase().startsWith("application/json")
+      ? await response.json().catch(() => null)
+      : null;
     for (const {name} of fields) {
       const input = document.getElementById("field-" + name);
-      const error = result.errors?.[name];
+      const error = result?.errors?.[name];
       input.parentElement.querySelector(".error").textContent =
         error ? translations.get(error.code) || error.message : "";
       if (error && !focus) focus = input;
     }
     const retry = response.headers.get("Retry-After");
-    statusBox.textContent = response.status === 200
-      ? (send ? "お問い合わせを受け付けました" : "Valid")
-      : "HTTP " + response.status + (retry ? " · Retry after " + retry + " seconds" : "");
+    const message = responseMessages.get(response.status) || `Request failed (HTTP ${response.status}).`;
+    const uncertain = send && response.status === 503 ? " Submission status may be unknown." : "";
+    if (response.status === 200 && result?.status !== "Ok") {
+      statusBox.textContent = send ? "Unexpected response. Submission status may be unknown." : "Unexpected response from the service.";
+    } else {
+      statusBox.textContent = response.status === 200
+        ? (send ? "お問い合わせを受け付けました" : "Valid")
+        : message + uncertain + (retry ? " Retry after " + retry + " seconds." : "");
+    }
   } catch {
-    statusBox.textContent = "Request failed. Submission status may be unknown.";
+    statusBox.textContent = action === "sendmail"
+      ? "Request failed. Submission status may be unknown."
+      : "The service could not be reached.";
   } finally {
     controls.forEach(node => node.disabled = false);
     busy = false;

@@ -61,7 +61,8 @@ redis.call('SET',KEYS[1],ARGV[2],'KEEPTTL')
 return 1`
 
 func (s *Service) submit(f *Form, key string, values map[string]string) result {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	deadline := time.Now().Add(30 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	k := fmt.Sprintf("key:%s:%x", f.ID, sha256.Sum256([]byte(key)))
 	data, _ := json.Marshal(values)
@@ -92,11 +93,18 @@ func (s *Service) submit(f *Form, key string, values map[string]string) result {
 	if e != nil {
 		return complete(status(500), "")
 	}
+	// SMTP must hand back its result while Redis can still record or release
+	// the reservation within the overall deadline.
+	smtpCtx, stopSMTP := context.WithDeadline(ctx, deadline.Add(-2*time.Second))
+	defer stopSMTP()
+	if smtpCtx.Err() != nil {
+		return complete(status(503), "")
+	}
 	n := len(f.Mail.Recipients)
-	if res := s.limit(ctx, []string{"hour:" + f.ID, "global"}, 3600, f.Security.Rate.Hour, s.Limits.Hour, n, n); res.code != 0 {
+	if res := s.limit(smtpCtx, []string{"hour:" + f.ID, "global"}, 3600, f.Security.Rate.Hour, s.Limits.Hour, n, n); res.code != 0 {
 		return complete(res, "")
 	}
-	switch s.deliver(ctx, &f.Mail, msg) {
+	switch s.deliver(smtpCtx, &f.Mail, msg) {
 	case accepted:
 		return complete(result{code: 200, outcome: "queued"}, done)
 	case rejected:

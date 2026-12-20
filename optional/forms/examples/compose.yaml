@@ -20,6 +20,9 @@ services:
       - {source: server-key, target: /forms/server.key}
       - {source: server-cert, target: /forms/server.pem}
       - {source: client-ca, target: /forms/client-ca.pem}
+  antispam:
+    configs:
+      - {source: forms-rspamd-logging, target: /etc/rspamd/override.d/logging.inc}
   forms:
     image: ghcr.io/michibiki-io/mailu-forms:${FORK_TAG:?}
     restart: unless-stopped
@@ -66,3 +69,5 @@ secrets:
   store: {file: "${FORMS_DIR}/client/store"}
   validate: {file: "${FORMS_DIR}/client/validate"}
   sendmail: {file: "${FORMS_DIR}/client/sendmail"}
+configs:
+  forms-rspamd-logging: {file: "${FORMS_DIR}/rspamd-logging.inc"}

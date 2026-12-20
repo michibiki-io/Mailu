@@ -50,3 +50,12 @@ postfix:
     - {name: forms-server, mountPath: /forms, readOnly: true}
 webmail:
   image: {repository: michibiki-io/mailu-webmail, tag: 2024.06.80-r2}
+rspamd:
+  extraVolumes:
+    - name: forms-rspamd-logging
+      configMap: {name: forms-rspamd-logging}
+  extraVolumeMounts:
+    - name: forms-rspamd-logging
+      mountPath: /etc/rspamd/override.d/logging.inc
+      subPath: logging.inc
+      readOnly: true

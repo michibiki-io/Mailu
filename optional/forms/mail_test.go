@@ -28,6 +28,26 @@ func TestNormalizeAddress(t *testing.T) {
 	}
 }
 
+func TestQuotedDisplayFrom(t *testing.T) {
+	const address = `"Forms @ desk"@EXAMPLE.COM`
+	normalized, ok := normalizeFrom(address)
+	if !ok || normalized != "Forms @ desk@example.com" {
+		t.Fatalf("quoted From = %q, %v", normalized, ok)
+	}
+	for _, input := range []string{`"Person" <forms@example.com>`, `"desk"@example.com (comment)`, `"desk"@example.com, another@example.com`} {
+		if _, ok := normalizeFrom(input); ok {
+			t.Errorf("accepted non-bare From %q", input)
+		}
+	}
+	cfg, server, _ := fixture(t)
+	cfg = strings.Replace(cfg, "      envelope_from:", "      from: '"+address+"'\n      envelope_from:", 1)
+	s := start(t, cfg, server)
+	message, err := s.Forms[0].render(map[string]string{"email": "guest@example.net", "message": "fixture"})
+	if err != nil || !strings.Contains(string(message), `<"Forms @ desk"@example.com>`) {
+		t.Fatalf("expected a quoted From header, got %v\n%s", err, message)
+	}
+}
+
 func TestSenderGate(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

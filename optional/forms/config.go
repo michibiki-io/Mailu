@@ -154,6 +154,24 @@ func normalizeAddress(s string) (string, bool) {
 	return local + "@" + normalized, true
 }
 
+var quotedFrom = regexp.MustCompile(`^"(?:[^"\\]|\\.)+"@([^@\s]+)$`)
+
+func normalizeFrom(s string) (string, bool) {
+	if !strings.HasPrefix(s, `"`) {
+		return normalizeAddress(s)
+	}
+	match := quotedFrom.FindStringSubmatch(s)
+	if match == nil || !clean(s) {
+		return "", false
+	}
+	a, err := mail.ParseAddress(s)
+	host := normalizeDomain(match[1])
+	if err != nil || a.Name != "" || host == "" || !strings.HasSuffix(a.Address, "@"+match[1]) {
+		return "", false
+	}
+	return strings.TrimSuffix(a.Address, "@"+match[1]) + "@" + host, true
+}
+
 func normalizeDomain(host string) string {
 	ascii, err := idna.Lookup.ToASCII(host)
 	if err != nil || strings.HasSuffix(ascii, ".") {
@@ -250,7 +268,7 @@ func (f *Form) initMail() {
 		m.From, _ = normalizeAddress("forms@" + os.Getenv("DOMAIN"))
 	} else {
 		var ok bool
-		m.From, ok = normalizeAddress(m.From)
+		m.From, ok = normalizeFrom(m.From)
 		require(ok)
 	}
 	var ok bool

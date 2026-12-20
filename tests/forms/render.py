@@ -35,15 +35,21 @@ smtp = objects["Service", "forms-smtp"]["spec"]
 assert smtp["selector"] == postfix["selector"]
 assert {p["port"] for p in postfix["ports"]} == {25, 465, 587, 10025}
 assert smtp["ports"][0]["targetPort"] == 10028
+scanner = objects["Deployment", "mailu-rspamd"]["spec"]["template"]["spec"]
+assert {"name": "forms-rspamd-logging", "configMap": {"name": "forms-rspamd-logging"}} in scanner["volumes"]
+assert any(m["mountPath"] == "/etc/rspamd/override.d/logging.inc" and m["readOnly"]
+           for c in scanner["containers"] for m in c["volumeMounts"])
 assert objects["NetworkPolicy", "mailu-allow-internal"]
 ingress = objects["NetworkPolicy", "forms-store"]["spec"]["ingress"][0]
 assert ingress["from"][0]["podSelector"]["matchLabels"] == front["selector"]["matchLabels"]
 compose = subprocess.check_output([
-    "docker", "compose", "-f", examples / "compose.yaml", "config",
-], env=dict(os.environ, FORMS_DIR=str(examples.resolve()), DOMAIN="example.com", FORK_TAG="fixture"))
+    "docker", "compose", "-f", "-", "-f", examples / "compose.yaml", "config",
+], input=b"services:\n  antispam:\n    image: ghcr.io/mailu/rspamd:2024.06.80\n",
+    env=dict(os.environ, FORMS_DIR=str(examples.resolve()), DOMAIN="example.com", FORK_TAG="fixture"))
 services = yaml.safe_load(compose)["services"]
 assert {name for name, svc in services.items() if "forms_http" in svc["networks"]} == {"front", "forms"}
 forms = services["forms"]
 assert forms["networks"]["forms_http"]["ipv4_address"] == forms["environment"]["FORMS_BIND"]
 assert all("ports" not in services[name] for name in ("smtp", "forms"))
 assert "depends_on" not in services["front"]
+assert {"source": "forms-rspamd-logging", "target": "/etc/rspamd/override.d/logging.inc"} in services["antispam"]["configs"]
