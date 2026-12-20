@@ -1,0 +1,69 @@
+# Overlay on tests/forwarding/compose.yaml (paths relative to that file).
+services:
+  admin:
+    environment:
+      FORMS_ENABLED: "true"
+      API: "true"
+      API_TOKEN: fixture-only
+  smtp:
+    environment:
+      FORMS_ENABLED: "true"
+    volumes:
+      - ${MAILU_FORWARD_TLS_DIR}/server:/forms:ro
+      - ${MAILU_FORWARD_TLS_DIR}/postfix.cf:/overrides/postfix.cf:ro
+  webfront:
+    image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
+    env_file: ../images/mailu.env
+    environment:
+      FORMS_ENABLED: "true"
+      FORMS_HTTP_HOST: forms-http
+      WEBMAIL: none
+      WEBROOT_REDIRECT: none
+      API: "true"
+      WEB_API: /api
+      TLS_FLAVOR: ${FLAVOR:-cert}
+      REAL_IP_HEADER: X-Real-IP
+      REAL_IP_FROM: ${TRUSTED:-172.30.247.239}
+    networks:
+      default: {}
+      forms_http: {ipv4_address: 172.31.98.3}
+    volumes:
+      - ${MAILU_FORWARD_TLS_DIR}:/certs:ro
+  issuer:
+    image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
+    entrypoint: [python3, /issuer.py]
+    volumes:
+      - ../forms/issuer.py:/issuer.py:ro
+      - ${MAILU_FORWARD_TLS_DIR}:/tls:ro
+  store:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, "yes", --appendfsync, always]
+  forms:
+    image: ${MAILU_FORMS_IMAGE:-mailu-test/mailu-forms:local}
+    environment:
+      FORMS_ENABLED: "true"
+      FORMS_BIND: 172.31.98.2
+      DOMAIN: mail.example
+      SSL_CERT_FILE: /run/secrets/smtp-ca
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
+    networks:
+      default: {}
+      forms_http:
+        ipv4_address: 172.31.98.2
+        aliases: [forms-http]
+    volumes:
+      - ${MAILU_FORWARD_TLS_DIR}/client:/run/secrets:ro
+      - ${MAILU_FORWARD_TLS_DIR}/forms.yaml:/config/forms.yaml:ro
+  check:
+    networks:
+      default:
+        ipv4_address: 172.30.247.240
+    entrypoint: [python3, /check.py]
+    volumes:
+      - ../forms/check.py:/check.py:ro
+      - ${MAILU_FORWARD_TLS_DIR}/client:/client:ro
+networks:
+  forms_http:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.98.0/24}]

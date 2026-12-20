@@ -1,0 +1,68 @@
+# Compose overlay. Set FORMS_DIR to an absolute directory outside the checkout.
+services:
+  front:
+    image: ghcr.io/michibiki-io/mailu-nginx:${FORK_TAG:?}
+    environment:
+      FORMS_ENABLED: "true"
+      FORMS_HTTP_HOST: forms-http
+      WEB_FORMS: ${WEB_FORMS:-/forms}
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
+    networks:
+      default: {}
+      forms_http: {ipv4_address: 172.31.98.3}
+  admin:
+    image: ghcr.io/michibiki-io/mailu-admin:${FORK_TAG:?}
+    environment: {FORMS_ENABLED: "true"}
+  smtp:
+    image: ghcr.io/michibiki-io/mailu-postfix:${FORK_TAG:?}
+    environment: {FORMS_ENABLED: "true"}
+    secrets:
+      - {source: server-key, target: /forms/server.key}
+      - {source: server-cert, target: /forms/server.pem}
+      - {source: client-ca, target: /forms/client-ca.pem}
+  forms:
+    image: ghcr.io/michibiki-io/mailu-forms:${FORK_TAG:?}
+    restart: unless-stopped
+    environment:
+      FORMS_ENABLED: "true"
+      WEB_FORMS: ${WEB_FORMS:-/forms}
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
+      DOMAIN: ${DOMAIN:?}
+      FORMS_BIND: 172.31.98.2
+      FORMS_SMTP_HOST: smtp
+      FORMS_ADMIN_URL: http://admin:8080
+    networks:
+      default: {}
+      forms_store: {}
+      forms_http:
+        aliases: [forms-http]
+        ipv4_address: 172.31.98.2
+    volumes:
+      - ${FORMS_DIR:?}/forms.yaml:/config/forms.yaml:ro
+    secrets: [store, validate, sendmail, smtp-ca, forms-cert, forms-key]
+    healthcheck:
+      test: [CMD, /forms, health]
+  forms-store:
+    image: redis:8.8.2-trixie
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes", --appendfsync, always, --maxmemory-policy, noeviction]
+    volumes: [forms-data:/data]
+    networks: [forms_store]
+volumes:
+  forms-data:
+networks:
+  forms_store: {internal: true}
+  forms_http:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.98.0/24}]
+secrets:
+  server-key: {file: "${FORMS_DIR}/server/server.key"}
+  server-cert: {file: "${FORMS_DIR}/server/server.pem"}
+  client-ca: {file: "${FORMS_DIR}/server/client-ca.pem"}
+  smtp-ca: {file: "${FORMS_DIR}/client/smtp-ca"}
+  forms-cert: {file: "${FORMS_DIR}/client/forms-cert"}
+  forms-key: {file: "${FORMS_DIR}/client/forms-key"}
+  store: {file: "${FORMS_DIR}/client/store"}
+  validate: {file: "${FORMS_DIR}/client/validate"}
+  sendmail: {file: "${FORMS_DIR}/client/sendmail"}

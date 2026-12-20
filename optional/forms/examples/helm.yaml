@@ -1,0 +1,52 @@
+# Release name mailu. Replace the example tag with the published fork tag.
+mailuVersion: "2024.06.80"
+subnet: 10.244.0.0/16
+networkPolicy:
+  enabled: true
+front:
+  kind: Deployment
+  replicaCount: 2
+  hostPort: {enabled: false}
+  image: {repository: michibiki-io/mailu-nginx, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - {name: FORMS_ENABLED, value: "true"}
+    - {name: WEB_FORMS, value: /forms}
+    - {name: WEB_BASE_PATH, value: ""}
+  extraVolumes:
+    - name: forms-config
+      configMap: {name: forms-config}
+    - name: forms-client
+      secret: {secretName: forms-client}
+  extraContainers:
+    - name: forms
+      image: ghcr.io/michibiki-io/mailu-forms:2024.06.80-r2
+      env:
+        - {name: FORMS_ENABLED, value: "true"}
+        - {name: FORMS_BIND, value: 127.0.0.1}
+        - {name: FORMS_SMTP_HOST, value: forms-smtp}
+        - {name: FORMS_ADMIN_URL, value: "http://mailu-admin:8080"}
+        - {name: WEB_FORMS, value: /forms}
+        - {name: WEB_BASE_PATH, value: ""}
+        - {name: DOMAIN, value: example.com}
+      volumeMounts:
+        - {name: forms-config, mountPath: /config, readOnly: true}
+        - {name: forms-client, mountPath: /run/secrets, readOnly: true}
+      livenessProbe:
+        exec: {command: [/forms, health]}
+        timeoutSeconds: 3
+        periodSeconds: 15
+admin:
+  image: {repository: michibiki-io/mailu-admin, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - {name: FORMS_ENABLED, value: "true"}
+postfix:
+  image: {repository: michibiki-io/mailu-postfix, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - {name: FORMS_ENABLED, value: "true"}
+  extraVolumes:
+    - name: forms-server
+      secret: {secretName: forms-server}
+  extraVolumeMounts:
+    - {name: forms-server, mountPath: /forms, readOnly: true}
+webmail:
+  image: {repository: michibiki-io/mailu-webmail, tag: 2024.06.80-r2}

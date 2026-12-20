@@ -1,0 +1,199 @@
+Static site inquiries
+=====================
+
+Mailu Forms accepts a JSON inquiry and delivers it to existing local inboxes.
+It is off by default. Use a matching fork release for front, Admin, Postfix,
+webmail and Forms. The first four-image release at 2024.06.80-r1 does not
+contain Forms. Examples in ``optional/forms/examples/`` use an illustrative
+next tag. Substitute the published release and its upstream patch.
+
+Start with ``forms.yaml``. Create a real, enabled primary mailbox for bounces
+and each recipient. The display address defaults to ``forms@<DOMAIN>`` and
+does not need an account. Set ``mail.from`` to override it. Both sender
+domains must be managed Domains. The optional display name and fixed subject
+allow Japanese. A configured ``reply_to_field`` supplies one validated address.
+A field called ``subject`` only changes the body.
+
+Public interface
+----------------
+
+Set ``FORMS_ENABLED=true`` on front, Admin, Postfix and Forms. Share
+``WEB_BASE_PATH`` across Mailu web components and Forms, and ``WEB_FORMS``
+(default ``/forms``) across front and Forms. With an empty base and context
+``/contact``, GET ``https://mail.example.com/forms/contact/api/v1/schema``.
+With base ``/services/mail``, prepend that base once. Use slash-separated
+nonempty ASCII alphanumeric, underscore or hyphen segments with a leading
+slash and no trailing slash. Keep the mount clear of Mailu routes. Front
+skips an invalid or conflicting mount.
+
+Resolve the returned ``apiBasePath`` against the API origin. Append
+``/validate`` or ``/sendmail`` and POST an application/json object of strings.
+An authorized send always validates, even without a preceding validate.
+Only schema GET permits a missing Origin. Allow the site's exact origin
+(scheme, host, effective port). OPTIONS must request the route's method
+and only Authorization, Content-Type and Idempotency-Key. After origin
+approval Forms echoes it, varies on Origin and exposes Retry-After.
+
+Use direct HTTPS with front's usual certificate and ports 80 and 443.
+For external TLS termination use the Mailu reverse proxy configuration
+(e.g. TLS_FLAVOR=mail), set REAL_IP_FROM to the proxy addresses only and
+REAL_IP_HEADER=X-Real-IP. A terminating nginx can use this location on
+both listeners, outside any server-level redirect::
+
+    location ^~ /forms/ {
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_next_upstream off;
+        proxy_pass http://front:80;
+    }
+
+Cover the exact mount too and adjust both paths for the base. Preserve
+the prefix and request headers. Disable redirect, retries and ForwardAuth
+for Forms at every hop. Public HTTP gets 403. Connection failure before a
+response gets 503. These front errors omit CORS headers, so browser code
+may see a network failure. Only front should reach Forms HTTP.
+
+Use separate issuer clients, IDs, secret files and audiences for every
+operation on every form. The issuer must serve HTTPS RFC 7662 POST with
+client_secret_basic and accept a form-encoded token. For active tokens
+return boolean active, exactly the expected aud (string or singleton
+array) and boolean single_use (false for validation, true for submission).
+Expiration is checked if supplied. No scope is needed. The issuer must
+check audience before consumption and atomically consume a valid submission
+token before responding. Test simultaneous uses and wrong-client requests
+with your staging issuer. Never give Forms the Admin API token.
+
+Serve ``optional/forms/dev/`` separately on a trusted HTTPS development
+origin. Enter a schema URL and paste tokens issued to the test site. Use a
+fresh submission token for every click, including corrections and result
+lookups. The client retains a random key for unchanged input until New
+inquiry. Avoid reloading the page during lookup. A production client
+should retain the key for the whole attempt and avoid automatic retries.
+
+Field order, labels, defaults, options, rules, codes and messages are
+public. Use a named validator tag such as ``jp_phone``, ``oneof=a b`` or
+``max=4000``, or a Go regular expression in ``pattern`` instead of tag.
+Use string values even for number controls. Use ``mail.template_path`` to
+mount a trusted Pongo2 template in place of the embedded HTML. It receives
+ordered ``fields`` (Name, Label, Value), individual field values,
+``contact_name``, ``homepage_url``, ``submitted_at``, ``mail_locale``,
+``mail_title`` and ``submitted_at_label``. Keep autoescaping on and use
+submitted values in text nodes. Time uses an IANA location and Go layout.
+
+Set ``mail.locale`` to ``ja`` or ``en`` (the default) for each form.
+``mail.translations`` can override the subject, display name, contact name
+and field labels for each language. Key ``field_labels`` by the same field
+names used in the schema. Entries omitted from the selected translation
+use the base mail settings and field labels. The embedded template
+translates the heading and timestamp label. Submitted text and public
+schema labels retain their original language, and locale is resolved from
+operator configuration when Forms starts.
+
+Delivery and recovery
+---------------------
+
+A dedicated persistent Redis with AOF, synchronous fsync and no eviction
+holds the rolling windows and key results. Restrict access to Forms.
+Keep all replicas on the same store. Defaults are 65,536 body bytes,
+60 attempts and 20 previous authorization or validation errors per rolling
+minute per form, operation and IPv4 address or IPv6 /64. Process slots
+are independent (16 validate and 4 sendmail). These limits return 429
+before introspection. Hourly limits count recipients, default 20 per form
+and 100 globally. Their 429 follows token consumption. Respect Retry-After.
+An attempted SMTP transaction always spends its quota.
+
+Send one optional Idempotency-Key of 1 to 200 visible ASCII characters
+without spaces. The default retention is 600 seconds from reservation and
+must exceed the 30-second processing deadline. Use a fresh token with
+the same key, form and input to check a result. Only 200 means accepted
+by the queue. A recorded success replays across replicas and restarts.
+409 means different content, processing or uncertain delivery. Render
+failure (500), exhausted quota or definitive SMTP rejection (503) release
+the key. A lost final reply or recording failure returns 503 and can
+leave delivery uncertain. Avoid creating another key to bypass a conflict.
+There is no duplicate protection after expiry, state loss or key omission.
+
+400 includes field errors where available. Display messages as plain text.
+401 requires a valid token, 403 indicates origin or permission failure,
+413 requires a smaller request and 415 requires JSON. Inspect X-Request-ID
+and structured status logs. Run ``/forms health`` and ``/forms metrics``
+inside the container. These use a private Unix socket. Configuration
+errors yield 503 throughout the active mount. Redis or issuer outages
+affect POSTs. Admin checks managed domains and the exact enabled bounce
+mailbox at startup. Temporary failures retry every five seconds. Until
+confirmed only the affected sendmail is unavailable. Definitive results
+are cached. Restart Forms after domain or bounce mailbox changes.
+
+Postfix 10028 requires STARTTLS and a certificate issued by a client CA
+exclusive to Forms. Each original recipient must pass the internal Admin
+check. No AUTH or XCLIENT is available. Rspamd still scans the message.
+The listener suppresses address mappings and automatic BCC and delivers
+directly via LMTP to the checked inboxes, including forwarding mailboxes
+configured to discard the local copy, in either FORWARD_AS_MAILBOX mode.
+Normal SMTP forwarding and post-delivery Sieve still apply on their
+respective paths. Network sharing does not prevent access to ordinary
+SMTP ports by other co-located processes.
+
+Deployment
+----------
+
+Issue a server certificate with a DNS SAN of ``smtp`` for Compose or
+``forms-smtp`` for Kubernetes, plus a separate client certificate with
+clientAuth usage. Use PEM chains and matching unencrypted keys. Keep the
+CA signing keys offline. Create two directories outside the repository.
+
+* ``server/`` holds server.pem, server.key and client-ca.pem for Postfix.
+* ``client/`` holds smtp-ca (server CA), forms-cert, forms-key, validate
+  and sendmail (issuer secrets), and store containing
+  ``redis://forms-store:6379/0`` for the isolated examples.
+  Ensure UID 65532 can read the mounted client files. Restrict host access.
+
+For Compose place forms.yaml beside the two directories. Set FORMS_DIR
+to that absolute directory, export DOMAIN, FORK_TAG and shared web paths,
+then merge with the existing instance. Check that the example subnet is
+unused and the Mailu network is named default in Compose. Keep one Forms
+instance. Only front and Forms join forms_http. The fixed front address
+leaves the Forms IP free during late startup. No port is published::
+
+    docker compose -f docker-compose.yml -f optional/forms/examples/compose.yaml config
+    docker compose -f docker-compose.yml -f optional/forms/examples/compose.yaml up -d
+
+For official chart 2.8.0 use release name mailu and the actual Pod CIDR for
+subnet. Adapt the Admin service name and selectors if the release name
+changes. Merge existing extraEnvVars and volumes explicitly since Helm
+replaces lists. With the intended namespace and context selected::
+
+    kubectl create configmap forms-config --from-file="$FORMS_DIR/forms.yaml"
+    kubectl create secret generic forms-client --from-file="$FORMS_DIR/client"
+    kubectl create secret generic forms-server --from-file="$FORMS_DIR/server"
+    kubectl apply -f optional/forms/examples/resources.yaml
+    helm upgrade --install mailu mailu/mailu --version 2.8.0 -f instance.yaml \
+      -f optional/forms/examples/helm.yaml --set subnet="$POD_CIDR"
+
+The overlay mounts client credentials only in the sidecar and server
+credentials only in Postfix. The separate ClusterIP selects Postfix on
+10028. The chart's Service is unchanged. Chart NetworkPolicies permit
+same-release traffic and front egress. The Redis ingress policy selects
+front. Use an enforcing CNI and allow DNS, issuer, Admin, Redis and SMTP
+traffic under any additional policies. The Service alone does not restrict
+sources. The sidecar binds loopback and has exec liveness only. Dependency
+errors leave existing front readiness independent. A missing image, mount
+failure, crash or Pod restart may remove the Pod from service. Recreate
+workloads after changes. For rollback disable Forms first, allow in-flight
+work to finish and retain Redis through the result lookup window.
+
+Build and verification
+----------------------
+
+From the repository root run::
+
+    docker buildx bake -f tests/build.hcl forms --set forms.platform=linux/amd64,linux/arm64
+    python3 -m unittest discover tests/release
+    bash tests/forms/unit.sh
+
+See ``tests/forms/README.md`` for isolated deployment checks.
+Validation, the template and browser code were adapted from
+michibiki-io/mx-api-go at 2f92c5a58a1048aec2bba012e4c4e7a8e41197ca.
+The MIT notice is in ``optional/forms/LICENSE.mx-api-go``.

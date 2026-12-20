@@ -44,7 +44,7 @@ variable "PINNED_LABEL_VERSION" {
 #-----------------------------------------------------------------------------------------
 group "default" {
   targets = [
-    "admin", "front", "smtp", "webmail"
+    "admin", "front", "smtp", "webmail", "forms"
   ]
 }
 
@@ -266,4 +266,10 @@ target "webdav" {
     base = "docker-image://${DOCKER_ORG}/${DOCKER_PREFIX}base:${MAILU_VERSION}"
   }
   tags = tag("radicale")
+}
+
+target "forms" {
+  inherits = ["defaults"]
+  context = "optional/forms/"
+  tags = tag("forms")
 }

@@ -14,7 +14,8 @@ from urllib.request import Request, urlopen
 from upstream_version import run
 
 
-COMPONENTS = ("mailu-admin", "mailu-nginx", "mailu-webmail", "mailu-postfix")
+COMPONENTS = ("mailu-admin", "mailu-nginx", "mailu-webmail", "mailu-postfix", "mailu-forms")
+LAST_PRE_FORMS_RELEASE = (80, 1)
 LAST_WEB_ONLY_RELEASE = (79, 5)
 PLATFORMS = {("linux", "amd64"), ("linux", "arm64")}
 BRANCH = "2024.06"
@@ -117,9 +118,9 @@ def choose_revision(upstream, head, image_tags, tags, releases, inspect=inspect_
         tagged = tag in tags
         released = tag in releases
         complete = len(present) == len(COMPONENTS)
-        if tagged and tags[tag] != head and (upstream_patch, revision) <= LAST_WEB_ONLY_RELEASE:
-            # Fixed revisions published before Postfix joined the fork image set.
-            complete = all(image in present for image in image_tags if not image.endswith("/mailu-postfix"))
+        if tagged and tags[tag] != head and (upstream_patch, revision) <= LAST_PRE_FORMS_RELEASE:
+            required = 3 if (upstream_patch, revision) <= LAST_WEB_ONLY_RELEASE else 4
+            complete = set(COMPONENTS[:required]) <= {image.rsplit("/", 1)[-1] for image in present}
         if (released and (not releases[tag] or not tagged)) or (tagged and not complete):
             raise RuntimeError(f"Incomplete or unexpected GitHub metadata for {tag}")
         if tagged:
@@ -165,6 +166,7 @@ The following images ship as a set for Linux amd64 and arm64:
 
 Set the official Helm chart's `mailuVersion` to `{upstream}` and override the
 repositories and tags of front, admin, webmail, and postfix using the references above.
+See [Forms](https://github.com/michibiki-io/Mailu/blob/{head}/docs/forms.rst) for the optional sidecar.
 Set `WEB_BASE_PATH` through each component's `extraEnvVars` to enable a
 subpath. Set `FORWARD_AS_MAILBOX` in the instance environment to enable
 [mailbox-identity forwarding](https://github.com/michibiki-io/Mailu/blob/{head}/docs/mailbox-forwarding.rst).

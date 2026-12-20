@@ -61,6 +61,7 @@ the version of Mailu that you are running.
     mailbox-forwarding
     oidc
     web-subpath
+    forms
     dns
     reverse
     database

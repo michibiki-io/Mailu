@@ -1,0 +1,102 @@
+import base64
+from email.parser import BytesParser
+from email.policy import default
+import smtplib
+import socket
+import http.client
+import ssl
+import sys
+import time
+import json
+from pathlib import Path
+
+tls = ssl.create_default_context(cafile="/client/smtp-ca")
+origin = "https://www.example.com"
+path = (sys.argv[2] if len(sys.argv) > 2 else "") + "/forms/contact/api/v1/"
+mode = sys.argv[1]
+
+
+def request(op="schema", method="GET", https=True, payload=None, **headers):
+    if mode == "external":
+        if https:
+            headers.update({"X-Real-IP": "192.0.2.12", "X-Forwarded-Proto": "https"})
+        https = False
+    conn = (http.client.HTTPSConnection("webfront", context=tls, timeout=40) if https
+            else http.client.HTTPConnection("webfront", timeout=5))
+    if payload is None and method == "POST":
+        payload = json.dumps(dict(email="guest@example.org", message="<b>hello</b>"))
+    conn.request(method, path + op, payload,
+                 {"Origin": origin, "Content-Type": "application/json", **headers})
+    response = conn.getresponse()
+    data = response.read()
+    print(response.status, data[:100], flush=True)
+    return response
+
+
+for _ in range(100):
+    try:
+        if request().status == (503 if mode == "offline" else 200):
+            break
+    except OSError:
+        pass
+    time.sleep(1)
+else:
+    raise AssertionError("front failed")
+if mode == "external":
+    assert request("validate", "POST", Authorization="Bearer validate").status == 200
+    assert request("sendmail", "OPTIONS", **{"Access-Control-Request-Method": "POST"}).status == 204
+    assert request(https=False).status == 403
+    sys.exit()
+if mode == "offline":
+    assert not request().getheader("Access-Control-Allow-Origin")
+    sys.exit()
+assert request("%73chema").status == 404
+assert request("schema/").status == 404
+assert request(**{"X-Forwarded-Proto": "http"}).status == 200
+for method in ("GET", "OPTIONS", "POST"):
+    response = request(method=method, https=False, **{"X-Forwarded-Proto": "https"})
+    assert response.status == 403 and not response.getheader("Access-Control-Allow-Origin")
+assert request("validate", "POST", Authorization="Bearer validate").status == 200
+oversized = request("validate", "POST", payload=" " * 65537)
+assert oversized.status == 413 and oversized.getheader("Access-Control-Allow-Origin") == origin
+for _ in range(120):
+    if request("sendmail", "POST").status == 401:
+        break
+    time.sleep(1)
+for _ in range(180):
+    try:
+        socket.create_connection(("antispam", 11332), 2).close()
+        break
+    except OSError:
+        time.sleep(1)
+for token in ("sendmail1", "sendmail2"):
+    assert request("sendmail", "POST", Authorization="Bearer " + token, **{"Idempotency-Key": "one"}).status == 200
+events = Path("/state/deliveries")
+for _ in range(120):
+    if events.exists() and len(events.read_text().splitlines()) >= 2:
+        break
+    time.sleep(1)
+records = [json.loads(line) for line in events.read_text().splitlines()]
+assert sorted(row["recipient"] for row in records) == ["drop@mail.example", "keep@mail.example"]
+for record in records:
+    assert record["sender"] == "local@mail.example"
+    message = BytesParser(policy=default).parsebytes(base64.b64decode(record["message"]))
+    assert message["From"].addresses[0].addr_spec == "forms@mail.example"
+    assert message["From"].addresses[0].display_name == "お問い合わせ窓口", repr(message["From"])
+    assert message["Reply-To"].addresses[0].addr_spec == "guest@example.org"
+    assert "&lt;b&gt;hello&lt;/b&gt;" in message.get_content()
+
+# Use the actual internal listener, without a public SMTP route.
+with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:
+    smtp.ehlo()
+    assert smtp.mail("local@mail.example")[0] == 530
+    tls.load_cert_chain("/client/forms-cert", "/client/forms-key")
+    smtp.starttls(context=tls)
+    smtp.ehlo()
+    assert not smtp.has_extn("auth") and not smtp.has_extn("xclient")
+    assert smtp.mail("local@mail.example")[0] == 250
+    assert smtp.rcpt("local@mail.example")[0] == 250
+    for address in ("alias@mail.example", "local+extra@mail.example", "local@alternate.example",
+                    "unknown@mail.example", "local@outside.example", "local@routed.example"):
+        assert smtp.rcpt(address)[0] == 550, address
+    smtp.rset()

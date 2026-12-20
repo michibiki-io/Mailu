@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export MAILU_FORWARD_TLS_DIR MAILU_FORWARD_ADMIN_IMAGE MAILU_FORWARD_POSTFIX_IMAGE MAILU_FORWARD_RSPAMD_IMAGE
+MAILU_FORWARD_ADMIN_IMAGE=${MAILU_FORWARD_ADMIN_IMAGE:-mailu-test/mailu-admin:local}
+MAILU_FORWARD_POSTFIX_IMAGE=${MAILU_FORWARD_POSTFIX_IMAGE:-mailu-test/mailu-postfix:local}
+MAILU_FORWARD_RSPAMD_IMAGE=${MAILU_FORWARD_RSPAMD_IMAGE:-mailu-test/mailu-rspamd:local}
+MAILU_FORWARD_TLS_DIR=$(mktemp -d)
+dir=$MAILU_FORWARD_TLS_DIR
+compose=(docker compose -p forms45-$$ -f tests/forwarding/compose.yaml -f tests/forms/compose.yaml)
+cleanup() {
+    if (( $? )); then "${compose[@]}" logs --tail 40; fi
+    "${compose[@]}" down -v
+    rm -rf "$dir"
+}
+trap cleanup EXIT
+mkdir "$dir"/{client,server}
+cat tests/forwarding/postfix.cf >"$dir/postfix.cf"
+echo 'always_bcc = local@mail.example' >>"$dir/postfix.cf"
+cert() {
+    openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=$1" \
+        -addext "subjectAltName=DNS:$1,DNS:issuer,DNS:webfront" -out "$2" -keyout "$3" 2>/dev/null
+}
+cert smtp "$dir/cert.pem" "$dir/key.pem"
+cert forms "$dir/client/forms-cert" "$dir/client/forms-key"
+cp "$dir/client/forms-cert" "$dir/server/client-ca.pem"
+cp "$dir/key.pem" "$dir/server/server.key"
+cp "$dir/cert.pem" "$dir/server/server.pem"
+cp "$dir/cert.pem" "$dir/client/smtp-ca"
+echo redis://store:6379 >"$dir/client/store"
+for op in validate sendmail; do echo test-$op >"$dir/client/$op"; done
+chmod 644 "$dir/client/forms-key"
+sed -e 's/auth.example.com/issuer:8443/' -e 's/bounces@example.com/local@mail.example/' \
+    -e 's/sales@example.com/drop@mail.example, keep@mail.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
+"${compose[@]}" up -d admin redis antispam relay smtp issuer store webfront
+"${compose[@]}" run --rm --no-deps check offline
+"${compose[@]}" up -d forms
+"${compose[@]}" run --rm --no-deps check direct
+"${compose[@]}" exec -T forms /forms health
+"${compose[@]}" exec -T forms /forms metrics
+"${compose[@]}" exec -T webfront sh -ec '
+    test "$(curl -ks -o /dev/null -w "%{http_code}" https://webfront/api/v1/)" = 200
+    test "$(curl -ks -o /dev/null -w "%{http_code}" https://webfront/internal/forms/domains)" = 404
+    test "$(getent hosts forms-http | awk "{print \$1}")" = 172.31.98.2
+    ! curl -fsS --max-time 2 http://forms:18080/forms/contact/api/v1/schema
+'
+export FLAVOR=notls TRUSTED=172.30.247.240
+for WEB_BASE_PATH in /mailu /nested/mail; do
+    export WEB_BASE_PATH
+    "${compose[@]}" up -d --no-deps webfront forms
+    "${compose[@]}" run --rm --no-deps check external "$WEB_BASE_PATH"
+done

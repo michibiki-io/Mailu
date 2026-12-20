@@ -46,12 +46,23 @@ class ForkReleaseTest(unittest.TestCase):
         upstream = '2024.06.79'
         tag = f'{upstream}-r5'
         self.assertEqual(
-            self.plan([(tag, IMAGES[:-1], PREVIOUS)], {tag: PREVIOUS}, {tag: True}, upstream=upstream),
+            self.plan([(tag, IMAGES[:3], PREVIOUS)], {tag: PREVIOUS}, {tag: True}, upstream=upstream),
             release.ReleasePlan(f'{upstream}-r6', IMAGES),
         )
         current = f'{upstream}-r6'
         with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
-            self.plan([(current, IMAGES[:-1], PREVIOUS)], {current: PREVIOUS}, upstream=upstream)
+            self.plan([(current, IMAGES[:3], PREVIOUS)], {current: PREVIOUS}, upstream=upstream)
+
+    @patch.object(release, 'is_ancestor', return_value=True)
+    def test_first_forms_release(self, ancestor):
+        upstream = '2024.06.80'
+        old, new = upstream + '-r1', upstream + '-r2'
+        self.assertEqual(self.plan([(old, IMAGES[:4], PREVIOUS)], {old: PREVIOUS}, {old: True}, upstream),
+                         release.ReleasePlan(new, IMAGES))
+        with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
+            self.plan([(new, IMAGES[:4], PREVIOUS)], {new: PREVIOUS}, upstream=upstream)
+        with self.assertRaisesRegex(RuntimeError, 'Conflicting'):
+            self.plan([(new, IMAGES[:4], HEAD), (new, IMAGES[4:], PREVIOUS)], upstream=upstream)
 
     def test_resume_partial_publication_for_live_commit(self):
         tag = f'{BASE}-r1'
