@@ -15,7 +15,7 @@ services:
     image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
     env_file: ../images/mailu.env
     environment:
-      FORMS_ENABLED: "true"
+      FORMS_ENABLED: ${FORMS_TEST_FRONT_ENABLED:-true}
       FORMS_HTTP_HOST: forms-http
       WEBMAIL: none
       WEBROOT_REDIRECT: none

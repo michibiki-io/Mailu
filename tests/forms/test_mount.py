@@ -14,7 +14,9 @@ class MountTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(
             "forms", Path(__file__).resolve().parents[2] / "core/nginx/forms.py")
         module = importlib.util.module_from_spec(spec)
-        conf = SimpleNamespace(jinja=lambda path, args: args["FORMS_MOUNT"])
+        conf = SimpleNamespace(jinja=lambda path, args: (
+            args["FORMS_MOUNT"] if args["FORMS_ACTIVE"] else "404 " + args["FORMS_MOUNT"]
+        ))
         args = dict(WEB_BASE_PATH=base, **paths)
         with patch.dict(sys.modules, socrate=SimpleNamespace(conf=conf)), patch.dict(
                 os.environ, FORMS_ENABLED=enabled, WEB_FORMS=suffix):
@@ -29,7 +31,8 @@ class MountTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.mount(path), "")
         self.assertEqual(self.mount("/app", "/suite", WEB_ADMIN="/suite/app/admin"), "")
-        self.assertEqual(self.mount("/forms", enabled="false"), "")
+        self.assertEqual(self.mount("/forms", enabled="false"), "404 /forms")
+        self.assertEqual(self.mount("/admin", enabled="false"), "")
 
     def test_valid(self):
         for base in ("", "/mailu", "/services/mail"):

@@ -17,7 +17,7 @@ mode = sys.argv[1]
 
 
 def request(op="schema", method="GET", https=True, payload=None, **headers):
-    if mode == "external":
+    if mode in ("external", "disabled"):
         if https:
             headers.update({"X-Real-IP": "192.0.2.12", "X-Forwarded-Proto": "https"})
         https = False
@@ -35,7 +35,8 @@ def request(op="schema", method="GET", https=True, payload=None, **headers):
 
 for _ in range(100):
     try:
-        if request().status == (503 if mode == "offline" else 200):
+        expected = {"offline": 503, "disabled": 404}.get(mode, 200)
+        if request().status == expected:
             break
     except OSError:
         pass
@@ -47,7 +48,7 @@ if mode == "external":
     assert request("sendmail", "OPTIONS", **{"Access-Control-Request-Method": "POST"}).status == 204
     assert request(https=False).status == 403
     sys.exit()
-if mode == "offline":
+if mode in ("offline", "disabled"):
     assert not request().getheader("Access-Control-Allow-Origin")
     sys.exit()
 assert request("%73chema").status == 404

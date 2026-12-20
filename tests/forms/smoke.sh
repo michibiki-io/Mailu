@@ -49,3 +49,5 @@ for WEB_BASE_PATH in /mailu /nested/mail; do
     "${compose[@]}" up -d --no-deps webfront forms
     "${compose[@]}" run --rm --no-deps check external "$WEB_BASE_PATH"
 done
+FORMS_TEST_FRONT_ENABLED=false "${compose[@]}" up -d --no-deps webfront
+"${compose[@]}" run --rm --no-deps check disabled "$WEB_BASE_PATH"

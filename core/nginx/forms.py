@@ -8,8 +8,6 @@ from socrate import conf
 
 def configure(args):
     args.update(FORMS_MAPS="", FORMS_LOCATION="", FORMS_REDIRECT="$proxy_x_forwarded_proto")
-    if os.environ.get("FORMS_ENABLED", "").lower() != "true":
-        return
     base = args["WEB_BASE_PATH"]
     suffix = os.environ.get("WEB_FORMS", "/forms")
     if not re.fullmatch(r"(/[a-zA-Z0-9_-]+)+", suffix):
@@ -28,6 +26,7 @@ def configure(args):
         if a.startswith(b) or b.startswith(a):
             return
     args["FORMS_MOUNT"] = mount
+    args["FORMS_ACTIVE"] = os.environ.get("FORMS_ENABLED", "").lower() == "true"
     args["FORMS_TARGET"] = "forms-http" if os.getenv("FORMS_HTTP_HOST") == "forms-http" else "127.0.0.1"
     args["FORMS_MAPS"] = conf.jinja("/conf/forms.maps", args)
     args["FORMS_LOCATION"] = conf.jinja("/conf/forms.location", args)

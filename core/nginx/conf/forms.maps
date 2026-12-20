@@ -1,3 +1,4 @@
+{% if FORMS_ACTIVE %}
 geo $realip_remote_addr $forms_trusted {
     default 0;
 {% if REAL_IP_FROM %}{% for network in REAL_IP_FROM.split(',') %}
@@ -9,6 +10,7 @@ map "$forms_trusted:$http_x_forwarded_proto" $forms_scheme {
     ~^1: https_invalid;
     1:https https;
 }
+{% endif %}
 map $uri $forms_redirect {
     default $proxy_x_forwarded_proto;
     ~^{{ FORMS_MOUNT }}(/|$) off;
