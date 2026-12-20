@@ -18,7 +18,7 @@ services:
       FORMS_ENABLED: ${FORMS_TEST_FRONT_ENABLED:-true}
       FORMS_HTTP_HOST: forms-http
       WEBMAIL: none
-      WEBROOT_REDIRECT: none
+      WEBROOT_REDIRECT: ${FORMS_TEST_ROOT_REDIRECT:-none}
       API: "true"
       WEB_API: /api
       TLS_FLAVOR: ${FLAVOR:-cert}
@@ -29,6 +29,7 @@ services:
       forms_http: {ipv4_address: 172.31.98.3}
     volumes:
       - ${MAILU_FORWARD_TLS_DIR}:/certs:ro
+      - ${MAILU_FORWARD_TLS_DIR}/overrides:/overrides:ro
   issuer:
     image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
     entrypoint: [python3, /issuer.py]

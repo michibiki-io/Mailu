@@ -256,6 +256,7 @@ func (f *Form) initMail() {
 	var ok bool
 	m.Envelope, ok = normalizeAddress(m.Envelope)
 	require(ok && clean(m.Name) && clean(m.Subject) && strings.TrimSpace(m.Subject) != "" && (m.Reply == "" || f.fields[m.Reply]))
+	m.Envelope = strings.ToLower(m.Envelope)
 	m.Locale = value(m.Locale, "en")
 	require(validMailLocale(m.Locale))
 	for locale, translation := range m.Translations {
@@ -268,9 +269,9 @@ func (f *Form) initMail() {
 	seen := map[string]bool{}
 	for i, recipient := range m.Recipients {
 		normalized, valid := normalizeAddress(recipient)
-		k := strings.ToLower(normalized)
-		require(valid && !seen[k])
-		seen[k] = true
+		normalized = strings.ToLower(normalized)
+		require(valid && !seen[normalized])
+		seen[normalized] = true
 		m.Recipients[i] = normalized
 	}
 	var e error

@@ -5,10 +5,12 @@ geo $realip_remote_addr $forms_trusted {
     {{ network }} 1;
 {% endfor %}{% endif %}
 }
-map "$forms_trusted:$http_x_forwarded_proto" $forms_scheme {
+map "$forms_trusted:$scheme:$http_x_forwarded_proto" $forms_scheme {
     default $scheme;
+    1:https: https;
+    1:http:https https;
+    1:https:https https;
     ~^1: https_invalid;
-    1:https https;
 }
 {% endif %}
 map $uri $forms_redirect {

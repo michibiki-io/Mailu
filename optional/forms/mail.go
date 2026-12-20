@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/quotedprintable"
 	"net"
@@ -152,6 +153,7 @@ func lookup(endpoint string, dst any) bool {
 }
 func (f *Form) checkSender(base string) bool {
 	if f.Mail.From == "" {
+		slog.Warn("forms sender disabled", "form", f.ID, "outcome", "default_from_unset")
 		return true
 	}
 	var domains []string
@@ -162,11 +164,15 @@ func (f *Form) checkSender(base string) bool {
 		domains[i] = normalizeDomain(d)
 	}
 	if !slices.Contains(domains, domain(f.Mail.From)) || !slices.Contains(domains, domain(f.Mail.Envelope)) {
+		slog.Warn("forms sender disabled", "form", f.ID, "outcome", "sender_domain_unmanaged")
 		return true
 	}
 	var active *bool
 	if !lookup(base+"/internal/forms/mailbox?address="+url.QueryEscape(f.Mail.Envelope), &active) || active == nil {
 		return false
+	}
+	if !*active {
+		slog.Warn("forms sender disabled", "form", f.ID, "outcome", "bounce_mailbox_inactive")
 	}
 	f.ready.Store(*active)
 	return true

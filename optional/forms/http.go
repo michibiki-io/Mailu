@@ -117,7 +117,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) result {
 	}
 	send := op == "sendmail"
 	if send && !f.ready.Load() {
-		return status(503)
+		return result{code: 503, outcome: "sender_unverified"}
 	}
 	if r.ContentLength > s.Limits.Body {
 		return status(413)

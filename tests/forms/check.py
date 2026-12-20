@@ -17,7 +17,7 @@ mode = sys.argv[1]
 
 
 def request(op="schema", method="GET", https=True, payload=None, **headers):
-    if mode in ("external", "disabled"):
+    if mode in ("external", "disabled", "disabled_override"):
         if https:
             headers.update({"X-Real-IP": "192.0.2.12", "X-Forwarded-Proto": "https"})
         https = False
@@ -33,9 +33,9 @@ def request(op="schema", method="GET", https=True, payload=None, **headers):
     return response
 
 
+expected = {"offline": 503, "disabled": 404, "disabled_override": 204}.get(mode, 200)
 for _ in range(100):
     try:
-        expected = {"offline": 503, "disabled": 404}.get(mode, 200)
         if request().status == expected:
             break
     except OSError:
@@ -48,8 +48,12 @@ if mode == "external":
     assert request("sendmail", "OPTIONS", **{"Access-Control-Request-Method": "POST"}).status == 204
     assert request(https=False).status == 403
     sys.exit()
-if mode in ("offline", "disabled"):
+if mode in ("offline", "disabled", "disabled_override"):
     assert not request().getheader("Access-Control-Allow-Origin")
+    sys.exit()
+if mode == "trusted_tls":
+    assert request(**{"X-Forwarded-Proto": "http"}).status == 403
+    assert request(https=False).status == 403
     sys.exit()
 assert request("%73chema").status == 404
 assert request("schema/").status == 404
@@ -60,6 +64,8 @@ for method in ("GET", "OPTIONS", "POST"):
 assert request("validate", "POST", Authorization="Bearer validate").status == 200
 oversized = request("validate", "POST", payload=" " * 65537)
 assert oversized.status == 413 and oversized.getheader("Access-Control-Allow-Origin") == origin
+chunked = request("validate", "POST", payload=iter((b" " * 40000, b" " * 25537)))
+assert chunked.status == 413 and chunked.getheader("Access-Control-Allow-Origin") == origin
 for _ in range(120):
     if request("sendmail", "POST").status == 401:
         break

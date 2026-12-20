@@ -24,7 +24,9 @@ Set ``FORMS_ENABLED=true`` on front, Admin, Postfix and Forms. Share
 With base ``/services/mail``, prepend that base once. Use slash-separated
 nonempty ASCII alphanumeric, underscore or hyphen segments with a leading
 slash and no trailing slash. Keep the mount clear of Mailu routes. Front
-skips an invalid or conflicting mount.
+skips an invalid mount or one that overlaps a reserved Mailu route.
+Choose an unused prefix if you have custom nginx locations in
+``/overrides``.
 
 Resolve the returned ``apiBasePath`` against the API origin. Append
 ``/validate`` or ``/sendmail`` and POST an application/json object of strings.

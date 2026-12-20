@@ -97,7 +97,13 @@ func call(s *Service, op, token, body, key, ip string) *httptest.ResponseRecorde
 }
 func TestConfig(t *testing.T) {
 	cfg, server, _ := fixture(t)
-	start(t, cfg, server)
+	addresses := strings.NewReplacer("bounces@example.com", "Bounces@EXAMPLE.COM", "sales@example.com", "Sales@EXAMPLE.COM")
+	s := start(t, addresses.Replace(cfg), server)
+	for _, form := range s.Forms {
+		if form.Mail.Envelope != "bounces@example.com" || form.Mail.Recipients[0] != "sales@example.com" {
+			t.Fatalf("expected canonical local mailboxes, got %q and %v", form.Mail.Envelope, form.Mail.Recipients)
+		}
+	}
 	for _, pair := range [][2]string{{"600", "30"}, {"client: submission", "client: validation"}, {"contact-sendmail", "contact-validate"}, {"client_id: sendmail", "client_id: validate"}, {"forms-key", "smtp-ca"}, {"email, label", "fields, label"}, {"message, label", "email, label"}, {"recipients:", "bad:"}, {"[sales@example.com]", "[sales@example.com, sales@example.com]"}, {"[required, length]", "[missing]"}, {"tag: max=4000", "pattern: '['"}, {"https://127", "http://127"}, {"subject: Web お問い合わせ", "subject: \"a\\nb\""}, {"submissions_per_hour: 20", "submissions_per_hour: 0"}} {
 		if _, e := load([]byte(strings.Replace(cfg, pair[0], pair[1], 1)), "/forms", "smtp"); e == nil {
 			t.Errorf("accepted %v", pair)

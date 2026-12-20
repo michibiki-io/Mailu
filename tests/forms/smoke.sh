@@ -13,7 +13,7 @@ cleanup() {
     rm -rf "$dir"
 }
 trap cleanup EXIT
-mkdir "$dir"/{client,server}
+mkdir "$dir"/{client,server,overrides}
 cat tests/forwarding/postfix.cf >"$dir/postfix.cf"
 echo 'always_bcc = local@mail.example' >>"$dir/postfix.cf"
 cert() {
@@ -29,8 +29,8 @@ cp "$dir/cert.pem" "$dir/client/smtp-ca"
 echo redis://store:6379 >"$dir/client/store"
 for op in validate sendmail; do echo test-$op >"$dir/client/$op"; done
 chmod 644 "$dir/client/forms-key"
-sed -e 's/auth.example.com/issuer:8443/' -e 's/bounces@example.com/local@mail.example/' \
-    -e 's/sales@example.com/drop@mail.example, keep@mail.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
+sed -e 's/auth.example.com/issuer:8443/' -e 's/bounces@example.com/Local@MAIL.EXAMPLE/' \
+    -e 's/sales@example.com/Drop@MAIL.EXAMPLE, KEEP@mail.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
 "${compose[@]}" up -d admin redis antispam relay smtp issuer store webfront
 "${compose[@]}" run --rm --no-deps check offline
 "${compose[@]}" up -d forms
@@ -43,11 +43,17 @@ sed -e 's/auth.example.com/issuer:8443/' -e 's/bounces@example.com/local@mail.ex
     test "$(getent hosts forms-http | awk "{print \$1}")" = 172.31.98.2
     ! curl -fsS --max-time 2 http://forms:18080/forms/contact/api/v1/schema
 '
+TRUSTED=172.30.247.240 "${compose[@]}" up -d --no-deps webfront
+"${compose[@]}" run --rm --no-deps check trusted_tls
 export FLAVOR=notls TRUSTED=172.30.247.240
 for WEB_BASE_PATH in /mailu /nested/mail; do
     export WEB_BASE_PATH
     "${compose[@]}" up -d --no-deps webfront forms
     "${compose[@]}" run --rm --no-deps check external "$WEB_BASE_PATH"
 done
-FORMS_TEST_FRONT_ENABLED=false "${compose[@]}" up -d --no-deps webfront
+export FORMS_TEST_FRONT_ENABLED=false FORMS_TEST_ROOT_REDIRECT=/fallback
+"${compose[@]}" up -d --no-deps webfront
 "${compose[@]}" run --rm --no-deps check disabled "$WEB_BASE_PATH"
+printf 'location %s/forms/ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
+"${compose[@]}" restart webfront
+"${compose[@]}" run --rm --no-deps check disabled_override "$WEB_BASE_PATH"
