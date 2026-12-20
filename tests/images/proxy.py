@@ -98,6 +98,12 @@ def web():
         assert parse_qs(urlsplit(login).query)["url"] == [MAILBOX], login
         login_page = get(login, 200).text
         assert "OpenID Connect" in login_page
+        favicon_path = PREFIX + "/favicon.ico"
+        favicon_link = f'<link rel="icon" href="{favicon_path}">'
+        assert favicon_link in login_page
+        favicon = get(favicon_path, 200)
+        assert favicon.headers["Content-Type"] == "image/x-icon", favicon.headers
+        assert favicon.content == Path("/static/favicon.ico").read_bytes()
         login_script = PREFIX + "/static/sso-login.js"
         assert f'src="{login_script}"' in login_page
         get(login_script, 200)
@@ -124,6 +130,7 @@ def web():
         settings = browser.get(destinations.pop(), timeout=10)
         assert settings.status_code == 200, settings.status_code
         assert settings.url == ORIGIN + ADMIN_PATH + "/user/settings", settings.url
+        assert favicon_link in settings.text
         get("https://idp:8443/checked", 200)
 
         # Re-login in the same browser, with Roundcube cookies still present.

@@ -60,6 +60,20 @@ class WebPathTest(unittest.TestCase):
         disabled = front.render(self.config(base, WEB_WEBMAIL='/', WEBMAIL='none', WEBROOT_REDIRECT='/admin/'))
         self.assertIn('try_files $uri /mailu/admin/?homepage;', disabled)
 
+    def test_front_favicon_route(self):
+        template = TEMPLATES.get_template('front.conf')
+        root = template.render(self.config(''))
+        self.assertNotIn('location = /favicon.ico', root)
+        self.assertIn('root /static;', root)
+        self.assertIn('try_files $uri /webmail?homepage;', root)
+
+        base = '/services/mailu'
+        for webmail in ('/webmail', '/'):
+            for redirect in ('/webmail', '', 'none'):
+                with self.subTest(webmail=webmail, redirect=redirect):
+                    front = template.render(self.config(base, WEB_WEBMAIL=webmail, WEBROOT_REDIRECT=redirect))
+                    self.assertIn(f'location = {base}/favicon.ico {{\n        alias /static/favicon.ico;', front)
+
     def test_webmail_sso_paths_agree_in_both_clients(self):
         prefix = '/services/mailu'
         config = self.config(prefix, WEB_WEBMAIL='/team/inbox')
