@@ -118,8 +118,8 @@ def run(debug):
                     fetch["host"], fetch["port"], fetch["protocol"], fetch["tls"])
                 options = "options antispam 501, 504, 550, 553, 554"
                 options += " ssl" if fetch["tls"] else ""
-                if fetch["tls"]:
-                    options += f' sslcommonname "{escape_rc_string(fetch["host"])}"'
+                # Use the configured certificate hostname even when STARTTLS dials a pinned IP.
+                options += f' sslcommonname "{escape_rc_string(fetch["host"])}"'
                 options += " keep" if fetch["keep"] else " fetchall"
                 folders = f"folders {",".join(f'"{imaputf7encode(item).replace('"',r"\34")}"' for item in fetch["folders"]) or '"INBOX"'}"
                 fetchmailrc = RC_LINE.format(
