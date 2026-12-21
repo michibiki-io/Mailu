@@ -70,7 +70,7 @@ services:
       - ${MAILU_FORWARD_TLS_DIR}/client:/etc/mailu/forms-secrets:ro
       - ${MAILU_FORWARD_TLS_DIR}/forms.yaml:/config/forms.yaml:ro
   postfix-tunnel:
-    image: &stunnel cgr.dev/chainguard/stunnel@sha256:a2aa25d464ab117be7014ffc67b287152d88781c884a5fa52754218185474c09
+    image: cgr.dev/chainguard/stunnel@sha256:a2aa25d464ab117be7014ffc67b287152d88781c884a5fa52754218185474c09
     command: [/stunnel.conf]
     network_mode: service:smtp
     volumes:
@@ -79,11 +79,18 @@ services:
       - ${MAILU_FORWARD_TLS_DIR}/tunnel/receiver.key:/etc/mailu/submission-tls/receiver-key:ro
       - ${MAILU_FORWARD_TLS_DIR}/tunnel/workload-ca.pem:/etc/mailu/submission-tls/workload-ca:ro
   forms-tunnel:
-    image: *stunnel
-    command: [/stunnel.conf]
+    image: &ghostunnel docker.io/ghostunnel/ghostunnel:v1.12.0-distroless@sha256:ad682888ab92d159c569eab690c86fbe2bfd408c0e066532d92412f8a05269be
+    command: &sender-command
+      - client
+      - --skip-resolve
+      - --listen=127.0.0.1:10028
+      - --target=workload-smtp-tunnel:10465
+      - --verify-dns=workload-smtp-tunnel
+      - --cert=/etc/mailu/submission-tls/sender-cert
+      - --key=/etc/mailu/submission-tls/sender-key
+      - --cacert=/etc/mailu/submission-tls/receiver-ca
     network_mode: service:forms
     volumes: &sender
-      - ../../optional/forms/examples/stunnel-sender.conf:/stunnel.conf:ro
       - ${MAILU_FORWARD_TLS_DIR}/tunnel/forms.pem:/etc/mailu/submission-tls/sender-cert:ro
       - ${MAILU_FORWARD_TLS_DIR}/tunnel/forms.key:/etc/mailu/submission-tls/sender-key:ro
       - ${MAILU_FORWARD_TLS_DIR}/tunnel/receiver-ca.pem:/etc/mailu/submission-tls/receiver-ca:ro
@@ -98,8 +105,8 @@ services:
       - ${MAILU_FORWARD_TLS_DIR}/client:/client:ro
       - state:/state
   workload-tunnel:
-    image: *stunnel
-    command: [/stunnel.conf]
+    image: *ghostunnel
+    command: *sender-command
     network_mode: service:workload
     volumes: *sender
   check:

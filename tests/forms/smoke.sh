@@ -20,16 +20,30 @@ cert() {
         -addext "subjectAltName=DNS:$1,DNS:issuer,DNS:webfront" -out "$2" -keyout "$3" 2>/dev/null
 }
 cert workload-smtp "$dir/cert.pem" "$dir/key.pem"
-cert workload-smtp-tunnel "$dir/tunnel/receiver.pem" "$dir/tunnel/receiver.key"
+openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=receiver-ca \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -out "$dir/tunnel/receiver-ca.pem" -keyout "$dir/tunnel/receiver-ca.key" 2>/dev/null
+for variant in receiver receiver-cn-only; do
+    openssl req -new -nodes -newkey rsa:2048 -subj /CN=workload-smtp-tunnel \
+        -out "$dir/tunnel/$variant.csr" -keyout "$dir/tunnel/$variant.key" 2>/dev/null
+    printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'extendedKeyUsage=serverAuth' >"$dir/tunnel/receiver-ext"
+    if [[ $variant == receiver ]]; then
+        printf '%s\n' 'subjectAltName=DNS:workload-smtp-tunnel' >>"$dir/tunnel/receiver-ext"
+    fi
+    openssl x509 -req -days 1 -in "$dir/tunnel/$variant.csr" -CA "$dir/tunnel/receiver-ca.pem" \
+        -CAkey "$dir/tunnel/receiver-ca.key" -CAcreateserial -extfile "$dir/tunnel/receiver-ext" \
+        -out "$dir/tunnel/$variant.pem" 2>/dev/null
+done
 cert forms "$dir/tunnel/forms.pem" "$dir/tunnel/forms.key"
 cert untrusted "$dir/client/untrusted-cert" "$dir/client/untrusted-key"
-cp "$dir/tunnel/receiver.pem" "$dir/tunnel/receiver-ca.pem"
-cp "$dir/tunnel/receiver.pem" "$dir/client/receiver-ca"
+cp "$dir/tunnel/receiver-ca.pem" "$dir/client/receiver-ca"
+cp "$dir/tunnel/forms.pem" "$dir/client/tunnel-client-cert"
+cp "$dir/tunnel/forms.key" "$dir/client/tunnel-client-key"
 cp "$dir/tunnel/forms.pem" "$dir/tunnel/workload-ca.pem"
 cp "$dir/key.pem" "$dir/server/server.key"
 cp "$dir/cert.pem" "$dir/server/server.pem"
 cp "$dir/cert.pem" "$dir/client/smtp-ca"
-chmod 644 "$dir/tunnel/"*.key
+chmod 644 "$dir/tunnel/receiver.key" "$dir/tunnel/forms.key"
 echo redis://store:6379 >"$dir/client/store"
 for op in validate sendmail; do echo test-$op >"$dir/client/$op"; done
 sed -e 's/auth.example.com/issuer:8443/' -e "s/bounces@example.com/'\"Local\"@MAIL.EXAMPLE'/" \
@@ -40,6 +54,16 @@ sed -e 's/auth.example.com/issuer:8443/' -e "s/bounces@example.com/'\"Local\"@MA
 "${compose[@]}" run --rm --no-deps check direct
 "${compose[@]}" exec -T workload python3 /submission.py tunnel-reject
 "${compose[@]}" exec -T workload python3 /submission.py
+cp "$dir/tunnel/receiver.pem" "$dir/tunnel/receiver-san.pem"
+cp "$dir/tunnel/receiver.key" "$dir/tunnel/receiver-san.key"
+cat "$dir/tunnel/receiver-cn-only.pem" >"$dir/tunnel/receiver.pem"
+cat "$dir/tunnel/receiver-cn-only.key" >"$dir/tunnel/receiver.key"
+"${compose[@]}" restart postfix-tunnel
+"${compose[@]}" exec -T workload python3 /submission.py tunnel-reject-cn
+cat "$dir/tunnel/receiver-san.pem" >"$dir/tunnel/receiver.pem"
+cat "$dir/tunnel/receiver-san.key" >"$dir/tunnel/receiver.key"
+"${compose[@]}" restart postfix-tunnel
+"${compose[@]}" exec -T workload python3 /submission.py tunnel-recovered
 if "${compose[@]}" logs --no-color antispam | grep -F 'guest@example.org' >/dev/null; then
     echo 'The scanner logged the synthetic visitor address' >&2
     exit 1

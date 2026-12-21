@@ -60,12 +60,16 @@ def compose_examples():
         with_forms = json.loads(subprocess.check_output(
             command + ["--profile", "forms", *config_args], env=dict(environment, DOMAIN="example.com", WORKLOAD_SUBMISSION_MODE="tunnel")))
         compose_check(with_forms)
-        for service in ("postfix-tunnel", "forms-tunnel"):
-            config = with_forms["services"][service]["configs"][0]
-            target = config["target"]
-            config["target"] = target + '"'
-            rejected(compose_check, with_forms)
-            config["target"] = target
+        config = with_forms["services"]["postfix-tunnel"]["configs"][0]
+        target = config["target"]
+        config["target"] = target + '"'
+        rejected(compose_check, with_forms)
+        config["target"] = target
+        args = with_forms["services"]["forms-tunnel"]["command"]
+        verification = next(arg for arg in args if arg.startswith("--verify-dns="))
+        args.remove(verification)
+        rejected(compose_check, with_forms)
+        args.append(verification)
         without_forms = json.loads(subprocess.check_output(
             command + config_args, env=dict(environment, DOMAIN="example.com", FORMS_ENABLED="false", WORKLOAD_SUBMISSION_MODE="tunnel")))
         compose_check(without_forms)
@@ -161,6 +165,12 @@ rejected(kube_check, closed, "cilium")
 rejected(kube_check, opened, "cilium", direct_closed=True)
 tunnel = helm_fixture("tunnel", "tunnel.yaml")
 kube_check(tunnel)
+front = next(obj for obj in tunnel if obj["kind"] == "Deployment" and obj["metadata"]["name"] == "mailu-front")
+sender = next(c for c in front["spec"]["template"]["spec"]["containers"] if c["name"] == "forms-tunnel")
+verification = next(arg for arg in sender["args"] if arg.startswith("--verify-dns="))
+sender["args"].remove(verification)
+rejected(kube_check, tunnel)
+sender["args"].append(verification)
 for component in ("front", "postfix"):
     pod = next(obj for obj in tunnel if obj["kind"] == "Deployment"
                and obj["metadata"]["name"] == f"mailu-{component}")["spec"]["template"]["spec"]

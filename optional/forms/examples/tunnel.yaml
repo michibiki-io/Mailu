@@ -13,22 +13,6 @@ apiVersion: v1
 kind: ConfigMap
 metadata: {name: submission-tunnel, namespace: mailu}
 data:
-  sender.conf: |
-    foreground = yes
-    pid =
-    sslVersionMin = TLSv1.2
-
-    [submission]
-    client = yes
-    accept = 127.0.0.1:10028
-    connect = workload-smtp-tunnel.mailu.svc.cluster.local:10465
-    delay = yes
-    cert = /etc/mailu/submission-tls/sender-cert
-    key = /etc/mailu/submission-tls/sender-key
-    CAfile = /etc/mailu/submission-tls/receiver-ca
-    verifyChain = yes
-    checkHost = workload-smtp-tunnel.mailu.svc.cluster.local
-    sni = workload-smtp-tunnel.mailu.svc.cluster.local
   receiver.conf: |
     foreground = yes
     pid =

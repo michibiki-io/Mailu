@@ -22,6 +22,16 @@ def enabled(env, flag=ENABLED):
     return str(env.get(flag, "false")).lower() == "true"
 
 
+def sender_check(args):
+    target = next((arg.removeprefix("--target=") for arg in args if arg.startswith("--target=")), "")
+    host, separator, port = target.partition(":")
+    require(args[:1] == ["client"] and "--listen=127.0.0.1:10028" in args
+            and "--skip-resolve" in args
+            and host and separator and port == "10465"
+            and [arg for arg in args if arg.startswith("--verify-dns=")] == [f"--verify-dns={host}"],
+            "sender tunnel must resolve its target on connection and verify its DNS SAN")
+
+
 def compose_check(model):
     services = model["services"]
     smtp = services["smtp"]
@@ -43,7 +53,8 @@ def compose_check(model):
         else:
             require(False, "Compose Forms must resolve workload-smtp to its loopback")
     tunnel_names = {name for name, service in services.items()
-                    if "stunnel" in service.get("image", "") or "tunnel" in name}
+                    if any(image in service.get("image", "") for image in ("stunnel", "ghostunnel"))
+                    or "tunnel" in name}
     require(active == bool(tunnel_names), "Compose tunnel services disagree with Submission enablement")
     for name, service in services.items():
         require(all(port.get("target") not in (10028, 10465, 18080) for port in service.get("ports", [])),
@@ -64,11 +75,16 @@ def compose_check(model):
         require(name not in expected or owner == expected[name], f"{name} has the wrong namespace owner")
         require(not services[owner].get("network_mode"), f"{owner} must have a private network namespace")
         command = service.get("command", [])
-        require(len(command) == 1 and any(
-            config.get("target") == command[0] and config.get("source") in model.get("configs", {})
-            for config in service.get("configs", []) if isinstance(config, dict)
-        ), f"{name} does not mount the configuration used by stunnel")
-        require(len(service.get("secrets", [])) == 3, f"{name} is missing its stunnel credentials")
+        image = service.get("image", "")
+        if name == "postfix-tunnel":
+            require("stunnel" in image and len(command) == 1 and any(
+                config.get("target") == command[0] and config.get("source") in model.get("configs", {})
+                for config in service.get("configs", []) if isinstance(config, dict)
+            ), "receiver tunnel does not mount its stunnel configuration")
+        else:
+            require("ghostunnel" in image, f"{name} must verify the receiver's DNS SAN")
+            sender_check(command)
+        require(len(service.get("secrets", [])) == 3, f"{name} is missing its tunnel credentials")
     require({key.get("target") for key in smtp.get("secrets", [])}
             >= {"/submission/server.pem", "/submission/server.key"}, "Postfix server credentials absent")
 
@@ -163,7 +179,8 @@ def kube_check(objects, admission=None, direct_closed=False):
             for mount in container.get("volumeMounts", []):
                 if mount["mountPath"] == PERMIT or mount["mountPath"].startswith(PERMIT + "/"):
                     permits.append((pod, container, mount))
-    tunnels = [(pod, c) for _, _, pod in specs for c in pod["containers"] if "stunnel" in c.get("image", "")]
+    tunnels = [(pod, c) for _, _, pod in specs for c in pod["containers"]
+               if any(image in c.get("image", "") for image in ("stunnel", "ghostunnel"))]
     require(not (permits or permit_maps) or active, "disabled Submission must not mount direct permission")
     require(active == bool(services), "private Service and Submission enablement differ")
     if not active:
@@ -200,7 +217,15 @@ def kube_check(objects, admission=None, direct_closed=False):
         for pod, tunnel in tunnels:
             require(not pod.get("hostNetwork"), "a tunnel must have a private Pod network")
             paths = {m["mountPath"] for m in tunnel.get("volumeMounts", []) if m.get("readOnly")}
-            require(paths >= {"/etc/stunnel", "/etc/mailu/submission-tls"}, "tunnel configuration or credentials absent")
+            required_paths = {"/etc/mailu/submission-tls"}
+            image = tunnel.get("image", "")
+            if pod is smtp and tunnel["name"] == "postfix-tunnel":
+                require("stunnel" in image, "receiver tunnel must use stunnel")
+                required_paths.add("/etc/stunnel")
+            else:
+                require("ghostunnel" in image, "sender tunnel must verify the receiver's DNS SAN")
+                sender_check(tunnel.get("args", []))
+            require(paths >= required_paths, "tunnel configuration or credentials absent")
         if forms:
             require(any(h["ip"] == "127.0.0.1" and "workload-smtp" in h["hostnames"] for h in front.get("hostAliases", [])),
                     "Forms must resolve SMTP to its local tunnel")

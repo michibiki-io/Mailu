@@ -164,11 +164,11 @@ authorization. The Forms SMTP target defaults to ``workload-smtp``. Set
 10028. An invalid name disables sendmail while schema and validate remain
 available.
 
-Postfix defaults to ``WORKLOAD_SUBMISSION_MODE=tunnel`` when enabled. Both
-ends use a standard stunnel container, and Postfix and the sending tunnel
-listen on IPv4 loopback. The two stunnel processes use mutual TLS. The
-inner SMTP session still negotiates mandatory STARTTLS with Postfix.
-stunnel passes the original SMTP reply through without queueing a message.
+Postfix defaults to ``WORKLOAD_SUBMISSION_MODE=tunnel`` when enabled.
+The sending tunnel uses Ghostunnel and the receiver uses stunnel. Postfix
+and the sending tunnel listen on IPv4 loopback. The tunnels use mutual TLS
+and pass SMTP replies through without queueing messages. The inner SMTP
+session still negotiates mandatory STARTTLS with Postfix.
 Use ``direct`` only in Kubernetes with verified external workload admission.
 Postfix checks the read-only allow-direct file and serves neither mode with
 invalid server credentials. In that case look for
@@ -185,11 +185,13 @@ key. Supply only the CA bundle to SMTP clients. Remove any
 For tunnel mode issue a separate receiver certificate for
 ``workload-smtp-tunnel`` in Compose, or the receiver Service FQDN on
 Kubernetes. Issue a clientAuth certificate to each allowed sender through a
-dedicated client CA. The receiver trusts that CA. The sender checks the
-receiver's CA and DNS name, and resolves the receiver on each new connection.
+dedicated client CA. The receiver trusts that CA. On each new connection
+the sender resolves the receiver and verifies its certificate chain and
+validity. Ghostunnel's ``--verify-dns`` requires the receiver certificate to
+contain the configured DNS SAN. A matching Common Name alone is rejected.
 
-Keep keys in the process-specific Secret/file mounts. The example stunnel
-image runs as UID 65532. When using Compose bind-backed secrets, keep the
+Keep keys in the process-specific Secret/file mounts. The example tunnel
+images run as UID 65532. When using Compose bind-backed secrets, keep the
 containing directory restricted and ensure the mounted files are readable by
 their container users. After renewal, reload Postfix and recreate the tunnel
 containers with their owning Pods or Compose services before expiry. Confirm
@@ -201,8 +203,8 @@ Compose
 The Compose examples use the default Mailu network and a dedicated
 ``forms_http`` subnet. Set ``FORMS_DIR`` to an absolute configuration
 directory and set ``FORK_TAG``, ``DOMAIN`` and any web subpath in the Mailu
-environment file. Place forms.yaml, rspamd-logging.inc and the two
-stunnel configuration files from the examples in that directory.
+environment file. Place forms.yaml, rspamd-logging.inc and
+stunnel-receiver.conf from the examples in that directory.
 
 * ``client/`` contains smtp-ca, validate, sendmail and store. Use
   ``redis://forms-store:6379/0`` for the example Redis.
@@ -254,9 +256,11 @@ and Forms sender from the final front list. Postfix, Forms and all tunnel
 namespace owners require private Pod networks.
 
 In tunnel mode mount Secrets ``postfix-tunnel`` (receiver-cert, receiver-key,
-workload-ca) and ``forms-tunnel`` (sender-cert, sender-key, receiver-ca). The
-included receiver and sender use matching ``tunnel.yaml`` ConfigMap
-settings. Adjust its FQDN if the namespace or cluster DNS suffix differs.
+workload-ca) and ``forms-tunnel`` (sender-cert, sender-key, receiver-ca).
+The receiver loads its stunnel configuration from the ``tunnel.yaml``
+ConfigMap. The sender uses the Ghostunnel arguments in
+``values-tunnel.yaml``. When the namespace or cluster DNS suffix differs,
+set both ``--target`` and ``--verify-dns`` to use the receiver Service FQDN.
 Give other authorized workloads their own sender containers and Secrets.
 When chart NetworkPolicy is enabled, allow selected cross-namespace
 senders to the receiver on TCP 10465. No Service exposes TCP 10028 in this mode::

@@ -17,7 +17,7 @@ services:
     environment:
       WORKLOAD_SUBMISSION_ENABLED: "true"
   postfix-tunnel:
-    image: &stunnel cgr.dev/chainguard/stunnel@sha256:a2aa25d464ab117be7014ffc67b287152d88781c884a5fa52754218185474c09
+    image: cgr.dev/chainguard/stunnel@sha256:a2aa25d464ab117be7014ffc67b287152d88781c884a5fa52754218185474c09
     command: [/etc/stunnel/stunnel.conf]
     network_mode: service:smtp
     restart: unless-stopped
@@ -29,19 +29,24 @@ services:
       - {source: workload-ca, target: /etc/mailu/submission-tls/workload-ca}
   forms-tunnel:
     profiles: [forms]
-    image: *stunnel
-    command: [/etc/stunnel/stunnel.conf]
+    image: docker.io/ghostunnel/ghostunnel:v1.12.0-distroless@sha256:ad682888ab92d159c569eab690c86fbe2bfd408c0e066532d92412f8a05269be
+    command:
+      - client
+      - --skip-resolve
+      - --listen=127.0.0.1:10028
+      - --target=workload-smtp-tunnel:10465
+      - --verify-dns=workload-smtp-tunnel
+      - --cert=/etc/mailu/submission-tls/sender-cert
+      - --key=/etc/mailu/submission-tls/sender-key
+      - --cacert=/etc/mailu/submission-tls/receiver-ca
     network_mode: service:forms
     restart: unless-stopped
-    configs:
-      - {source: stunnel-sender, target: /etc/stunnel/stunnel.conf}
     secrets:
       - {source: sender-cert, target: /etc/mailu/submission-tls/sender-cert}
       - {source: sender-key, target: /etc/mailu/submission-tls/sender-key}
       - {source: receiver-ca, target: /etc/mailu/submission-tls/receiver-ca}
 configs:
   stunnel-receiver: {file: "${FORMS_DIR:?}/stunnel-receiver.conf"}
-  stunnel-sender: {file: "${FORMS_DIR:?}/stunnel-sender.conf"}
 secrets:
   smtp-server-cert: {file: "${FORMS_DIR:?}/server/server.pem"}
   smtp-server-key: {file: "${FORMS_DIR:?}/server/server.key"}
