@@ -68,7 +68,7 @@ APK
 run_image webmail -es <<'APK'
 test "$(cat /etc/alpine-release)" = 3.24.3
 packages=$(apk info -v)
-for requirement in nginx:1.30.7-r0 php84:8.4.28-r0 php84-fpm:8.4.28-r0; do
+for requirement in nginx:1.30.7-r0 php84:8.4.29-r0 php84-fpm:8.4.29-r0; do
     package=${requirement%:*}
     installed=$(printf '%s\n' "$packages" | sed -n "s/^$package-\([0-9].*\)$/\1/p")
     echo "$package $installed"
@@ -138,11 +138,21 @@ exec_in front python3 /test/proxy.py
 ADMIN=true
 WEBMAIL=snappymail
 "${compose[@]}" up -d --wait --wait-timeout 120 webmail
+writable=$(exec_in webmail find /var/www/snappymail \
+    \( -type f -o -type d \) \( -perm -0200 -o -perm -0020 -o -perm -0002 \) -print)
+if [[ -n $writable ]]; then
+    printf 'Unexpected write permissions in SnappyMail:\n%s\n' "$writable" >&2
+    exit 1
+fi
+exec_in --user mailu webmail sh -ec '
+    probe=$(mktemp /data/mailu-smoke.XXXXXX)
+    rm "$probe"
+'
 check_webmail /var/www/snappymail
-exec_in webmail sh -ec 'test "$(printf "%s\n" /var/www/snappymail/snappymail/v/*/)" = /var/www/snappymail/snappymail/v/3.3.1/'
+exec_in webmail sh -ec 'test "$(printf "%s\n" /var/www/snappymail/snappymail/v/*/)" = /var/www/snappymail/snappymail/v/3.3.3/'
 headers=$(exec_in webmail curl -fsS -D - -o /dev/null \
     -H 'Host: mail.example.org' http://127.0.0.1/ | tr -d '\r')
 grep -q '^HTTP/1\.1 302 ' <<< "$headers"
 grep -qi '^Server: SnappyMail$' <<< "$headers"
 grep -qi '^Location: /webmail/sso\.php$' <<< "$headers"
-echo "SnappyMail 3.3.1 redirected to SSO through NGINX and FPM"
+echo "SnappyMail 3.3.3 redirected to SSO through NGINX and FPM"

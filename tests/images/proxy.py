@@ -3,6 +3,7 @@ from html.parser import HTMLParser
 import imaplib
 import os
 from pathlib import Path
+import poplib
 import re
 import socket
 import smtplib
@@ -36,6 +37,7 @@ class MailuLinks(HTMLParser):
 
 def mail():
     tls = ssl.create_default_context(cafile=CA)
+    greeting = f"Dovecot ready. Mailu {HOST}.".encode()
     with smtplib.SMTP(HOST, 25, timeout=10) as smtp:
         smtp.ehlo()
         smtp.starttls(context=tls)
@@ -43,11 +45,22 @@ def mail():
             "sender@example.org", [EMAIL], "Subject: Native image smoke\r\n\r\nMailu fixture message\r\n"
         )
     with imaplib.IMAP4_SSL(HOST, 993, ssl_context=tls, timeout=10) as imap:
+        assert imap.welcome.startswith(b"* OK ") and imap.welcome.endswith(greeting), imap.welcome
         imap.login(EMAIL, "fixture-only-password")
         assert imap.select("INBOX", readonly=True) == ("OK", [b"1"])
         status, message = imap.fetch("1", "(BODY.PEEK[TEXT])")
         assert status == "OK" and b"Mailu fixture message" in message[0][1], message
-    print("SMTP STARTTLS delivery and authenticated IMAPS retrieval passed")
+    pop3 = poplib.POP3_SSL(HOST, 995, context=tls, timeout=10)
+    try:
+        assert pop3.getwelcome() == b"+OK " + greeting, pop3.getwelcome()
+    finally:
+        pop3.quit()
+    for port, prefix in ((143, b"* OK "), (110, b"+OK ")):
+        with socket.create_connection((HOST, port), timeout=10) as connection:
+            with connection.makefile("rb") as reader:
+                welcome = reader.readline().rstrip(b"\r\n")
+        assert welcome.startswith(prefix) and welcome.endswith(greeting), (port, welcome)
+    print("SMTP STARTTLS delivery, IMAPS retrieval and IMAP/POP3 greetings passed")
 
 
 def web():
