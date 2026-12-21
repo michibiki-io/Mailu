@@ -102,3 +102,16 @@ unlink "$dir/overrides/forms.conf"
 WEB_BASE_PATH= WEB_FORMS=/healthcheck FORMS_TEST_FRONT_ENABLED=true "${compose[@]}" up -d --no-deps webfront
 "${compose[@]}" run --rm --no-deps check standard_prefix
 "${compose[@]}" logs --no-color webfront | grep -F 'Forms mount overlaps a reserved Mailu location' >/dev/null
+
+# A reserved descendant still works, while unclaimed Forms paths do not
+# inherit the configurable Web root redirect.
+printf '%s\n' 'location = /landing { return 204; }' > "$dir/overrides/landing.conf"
+export WEB_BASE_PATH= FLAVOR=cert FORMS_TEST_FRONT_ENABLED=true FORMS_TEST_ROOT_REDIRECT=/landing
+WEB_FORMS=/mail FORMS_TEST_API=false "${compose[@]}" up -d --no-deps webfront
+"${compose[@]}" run --rm --no-deps check reserved_ancestor
+
+# Give Forms a larger limit than the main nginx server and exercise the
+# configured boundary through the actual public proxy.
+sed -i 's/body_bytes: 65536/body_bytes: 12582912/' "$dir/forms.yaml"
+FORMS_TEST_MESSAGE_SIZE_LIMIT=1048576 "${compose[@]}" up -d --force-recreate --no-deps forms webfront
+"${compose[@]}" run --rm --no-deps check body_limit

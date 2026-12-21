@@ -182,21 +182,57 @@ func normalizeDomain(host string) string {
 }
 func domain(s string) string { return strings.ToLower(s[strings.LastIndex(s, "@")+1:]) }
 
-var certificatePEM = regexp.MustCompile(`^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\n-----END CERTIFICATE-----(?:\r?\n|$)`)
+var smtpPEM = regexp.MustCompile(`^(?:[ \t]*\r?\n)*-----BEGIN [A-Z0-9 ]+-----\r?\n[A-Za-z0-9+/=\r\n]+\n-----END [A-Z0-9 ]+-----(?:\r?\n|$)`)
+
+func readSMTPPEM(path string) []byte {
+	data, err := os.ReadFile(path)
+	require(err == nil && len(bytes.TrimSpace(data)) > 0)
+	return data
+}
+
+func readSMTPBlock(data []byte) (*pem.Block, []byte) {
+	encoded := smtpPEM.Find(data)
+	require(len(encoded) > 0)
+	block, _ := pem.Decode(encoded)
+	require(block != nil)
+	return block, data[len(encoded):]
+}
+
+func smtpCertificates(data []byte) []*x509.Certificate {
+	var certs []*x509.Certificate
+	for len(bytes.TrimSpace(data)) > 0 {
+		block, rest := readSMTPBlock(data)
+		require(block.Type == "CERTIFICATE")
+		cert, err := x509.ParseCertificate(block.Bytes)
+		require(err == nil)
+		certs = append(certs, cert)
+		data = rest
+	}
+	return certs
+}
 
 func smtpTrustPool(path string) *x509.CertPool {
 	pool := x509.NewCertPool()
-	for data := []byte(secret(path)); len(data) > 0; {
-		encoded := certificatePEM.Find(data)
-		require(len(encoded) > 0)
-		block, _ := pem.Decode(encoded)
-		require(block != nil)
-		cert, err := x509.ParseCertificate(block.Bytes)
-		require(err == nil)
+	for _, cert := range smtpCertificates(readSMTPPEM(path)) {
 		pool.AddCert(cert)
-		data = bytes.TrimSpace(data[len(encoded):])
 	}
 	return pool
+}
+
+func smtpClientCertificate(certPath, keyPath string) tls.Certificate {
+	certPEM := readSMTPPEM(certPath)
+	keyPEM := readSMTPPEM(keyPath)
+	// The standard loader checks the key pair but can skip extra PEM data.
+	chain := smtpCertificates(certPEM)
+	block, rest := readSMTPBlock(keyPEM)
+	require(len(bytes.TrimSpace(rest)) == 0)
+	require(block.Type == "PRIVATE KEY" || block.Type == "RSA PRIVATE KEY" || block.Type == "EC PRIVATE KEY")
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	require(err == nil && len(cert.Certificate) == len(chain))
+	for i, parsed := range chain {
+		require(bytes.Equal(cert.Certificate[i], parsed.Raw))
+	}
+	return cert
 }
 
 func load(data []byte, mount, host string) (s *Service, err error) {
@@ -224,8 +260,7 @@ func load(data []byte, mount, host string) (s *Service, err error) {
 		require(strings.TrimSpace(name) != "" && strings.TrimSpace(v.ID) != "" && strings.TrimSpace(v.Audience) != "" && !ids[v.ID] && !auds[v.Audience] && !secrets[v.secret])
 		ids[v.ID], auds[v.Audience], secrets[v.secret] = true, true, true
 	}
-	cert, e := tls.LoadX509KeyPair(c.TLS.Cert, c.TLS.Key)
-	require(e == nil)
+	cert := smtpClientCertificate(c.TLS.Cert, c.TLS.Key)
 	roots := smtpTrustPool(c.TLS.CA)
 	require(host == "smtp" || host == "forms-smtp")
 	s = &Service{Config: c, tls: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, ServerName: host, MinVersion: tls.VersionTLS12}, routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)}, issuer: httpClient(a.Timeout)}

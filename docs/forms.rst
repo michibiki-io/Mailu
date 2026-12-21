@@ -153,8 +153,11 @@ Deployment
 
 Issue a server certificate with a DNS SAN of ``smtp`` for Compose or
 ``forms-smtp`` for Kubernetes, plus a separate client certificate with
-clientAuth usage. Use PEM chains and matching unencrypted keys. Keep the
-CA signing keys offline. Create two directories outside the repository.
+clientAuth usage. For Forms, use PEM certificate files containing only
+certificate blocks and a key file containing one matching unencrypted
+private key block. Start PEM markers at the beginning of their lines.
+Keep the CA signing keys offline. Create two directories outside the
+repository.
 
 * ``server/`` holds server.pem, server.key and client-ca.pem for Postfix.
 * ``client/`` holds smtp-ca (server CA), forms-cert, forms-key, validate

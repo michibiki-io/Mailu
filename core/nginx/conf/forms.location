@@ -1,6 +1,8 @@
 {% for match in ['= ' ~ FORMS_MOUNT, '^~ ' ~ FORMS_MOUNT ~ '/'] %}
 location {{ match }} {
     if ($forms_scheme != https) { return 403; }
+    # The streaming backend enforces its own configurable body limit.
+    client_max_body_size 0;
     set $forms_backend {{ FORMS_TARGET }}:18080;
     resolver {{ RESOLVER }} ipv6=off valid=5s;
     proxy_request_buffering off;

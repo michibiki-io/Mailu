@@ -120,6 +120,7 @@ def configure(args):
             logging.warning("Invalid Forms mount path; leaving it unregistered")
         return
     mount = base + suffix
+    args["FORMS_MOUNT"] = mount
     reserved = ["/webdav", "/autodiscover", "/mail/config-v1.1.xml", base + "/static", base + "/sso"]
     # Unlike Forms, these nginx prefix locations do not require a slash
     # boundary. For example, /health also handles /healthcheck.
@@ -145,8 +146,8 @@ def configure(args):
             or any(overlaps_prefix(mount.lower(), path.lower()) for path in prefixes)):
         if active:
             logging.warning("Forms mount overlaps a reserved Mailu location; leaving it unregistered")
+        unregister(args)
         return
-    args["FORMS_MOUNT"] = mount
     args["FORMS_ACTIVE"] = active
     args["FORMS_MAPS"] = conf.jinja("/conf/forms.maps", args)
     args["FORMS_REDIRECT"] = "$forms_redirect"

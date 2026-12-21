@@ -28,26 +28,32 @@ class MountTest(unittest.TestCase):
         return args["FORMS_LOCATION"], args["FORMS_FALLBACK"]
 
     def test_reserved_and_ambiguous(self):
-        for path in ("", "/", "//forms", "/forms/", "/a.b", "/a/b+1", "/foo%2F", "/internal",
-                     "/admin", "/api/v1", "/sso", "/static", "/webmail", "/webdav",
-                     "/Autodiscover", "/mobileconfig-test", "/health", "/healthcheck",
-                     "/internal-tools", "/mail"):
+        for path in ("", "/", "//forms", "/forms/", "/a.b", "/a/b+1", "/foo%2F"):
             with self.subTest(path=path):
                 self.assertEqual(self.mount(path), ("", ""))
-        self.assertEqual(self.mount("/app", "/suite", WEB_ADMIN="/suite/app/admin"), ("", ""))
-        self.assertEqual(self.mount("/admin", enabled="false"), ("", ""))
-        self.assertEqual(self.mount("/admin-tools", ADMIN=True), ("", ""))
+        for path in ("/internal", "/admin", "/api/v1", "/sso", "/static", "/webmail", "/webdav", "/Autodiscover",
+                     "/mobileconfig-test", "/health", "/healthcheck", "/internal-tools", "/mail"):
+            with self.subTest(path=path):
+                self.assert_reserved(path)
+        self.assert_reserved("/app", "/suite", WEB_ADMIN="/suite/app/admin")
+        self.assert_reserved("/admin", enabled="false")
+        self.assert_reserved("/admin-tools", ADMIN=True)
         self.assertEqual(self.mount("/admin-tools", ADMIN=False), ("/admin-tools", ""))
-        self.assertEqual(self.mount("/webmail-tools", WEBMAIL="roundcube"), ("", ""))
+        self.assert_reserved("/webmail-tools", WEBMAIL="roundcube")
         self.assertEqual(self.mount("/webmail-tools", WEBMAIL="none"), ("/webmail-tools", ""))
         self.assertEqual(self.mount("/forms", WEB_API="/", API=False), ("/forms", ""))
-        self.assertEqual(self.mount("/tools/api", API=True), ("", ""))
-        self.assertEqual(self.mount("/xwell-known", WEBDAV="radicale"), ("", ""))
-        self.assertEqual(self.mount("/xwell-known"), ("", ""))
-        self.assertEqual(self.mount("/xwell-known/caldav-v2", WEBDAV="radicale"), ("", ""))
+        self.assert_reserved("/tools/api", API=True)
+        self.assert_reserved("/xwell-known", WEBDAV="radicale")
+        self.assert_reserved("/xwell-known")
+        self.assert_reserved("/xwell-known/caldav-v2", WEBDAV="radicale")
         self.assertEqual(self.mount("/xwell-known/other", WEBDAV="radicale"), ("/xwell-known/other", ""))
         self.assertEqual(self.mount("/forms", "/webdav-tools", WEBDAV="none"), ("/webdav-tools/forms", ""))
-        self.assertEqual(self.mount("/forms", "/webdav-tools", WEBDAV="radicale"), ("", ""))
+        self.assert_reserved("/forms", "/webdav-tools", WEBDAV="radicale")
+
+    def assert_reserved(self, suffix, base="", **paths):
+        location, fallback = self.mount(suffix, base, **paths)
+        self.assertEqual(location, "")
+        self.assertEqual(fallback, f'if ($uri ~ "^{base + suffix}(/|$)") {{ return 404; }}')
 
     def test_disabled_uses_fallback(self):
         location, fallback = self.mount("/forms", "/suite", enabled="false")

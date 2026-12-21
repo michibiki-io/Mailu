@@ -22,9 +22,10 @@ services:
       FORMS_HTTP_HOST: forms-http
       WEBMAIL: none
       WEBROOT_REDIRECT: ${FORMS_TEST_ROOT_REDIRECT:-none}
-      API: "true"
+      API: ${FORMS_TEST_API:-true}
       WEB_API: /api
       WEB_FORMS: ${WEB_FORMS:-/forms}
+      MESSAGE_SIZE_LIMIT: ${FORMS_TEST_MESSAGE_SIZE_LIMIT:-50000000}
       TLS_FLAVOR: ${FLAVOR:-cert}
       REAL_IP_HEADER: X-Real-IP
       REAL_IP_FROM: ${TRUSTED:-172.30.247.239}

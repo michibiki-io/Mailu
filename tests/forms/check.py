@@ -15,13 +15,23 @@ origin = "https://www.example.com"
 path = (sys.argv[2] if len(sys.argv) > 2 else "") + "/forms/contact/api/v1/"
 mode = sys.argv[1]
 
-if mode == "standard_prefix":
+if mode in ("standard_prefix", "reserved_ancestor"):
+    secure = mode == "reserved_ancestor"
+    if secure:
+        routes = [("/landing", 204), ("/mail/config-v1.1.xml", 200),
+                  ("/mail/contact/api/v1/schema", 404)]
+    else:
+        routes = [("/healthcheck", 204)]
     for _ in range(30):
         try:
-            front = http.client.HTTPConnection("webfront", timeout=5)
-            front.request("GET", "/healthcheck")
-            response = front.getresponse()
-            assert response.status == 204, response.status
+            for route, expected in routes:
+                conn = (http.client.HTTPSConnection("webfront", context=tls, timeout=5) if secure
+                        else http.client.HTTPConnection("webfront", timeout=5))
+                conn.request("GET", route)
+                response = conn.getresponse()
+                print(response.status, route, flush=True)
+                conn.close()
+                assert response.status == expected, (route, response.status)
             sys.exit()
         except OSError:
             time.sleep(1)
@@ -56,6 +66,30 @@ for _ in range(100):
     time.sleep(1)
 else:
     raise AssertionError("front failed")
+if mode == "body_limit":
+    chunk = b"x" * (1024 * 1024)
+    at_limit = 12 * len(chunk)
+    assert request("validate", "POST", payload=chunk * 12, **{"Content-Type": "text/plain"}).status == 415
+    response = request("validate", "POST", payload=iter([chunk] * 12 + [b"x"]))
+    assert response.status == 413 and response.getheader("Access-Control-Allow-Origin") == origin
+
+    # Sending headers alone also verifies that an oversized length is
+    # rejected without waiting for the client to upload the body.
+    for secure, expected in ((True, 413), (False, 403)):
+        conn = (http.client.HTTPSConnection("webfront", context=tls, timeout=10) if secure
+                else http.client.HTTPConnection("webfront", timeout=10))
+        conn.putrequest("POST", path + "validate")
+        conn.putheader("Origin", origin)
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(at_limit + 1))
+        conn.endheaders()
+        response = conn.getresponse()
+        print(response.status, "oversized length", "HTTPS" if secure else "HTTP", flush=True)
+        assert response.status == expected
+        if secure:
+            assert response.getheader("Access-Control-Allow-Origin") == origin
+        conn.close()
+    sys.exit()
 if mode == "external":
     assert request("validate", "POST", Authorization="Bearer validate").status == 200
     assert request("sendmail", "OPTIONS", **{"Access-Control-Request-Method": "POST"}).status == 204

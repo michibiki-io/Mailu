@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,29 +128,51 @@ func TestExplicitMailTemplate(t *testing.T) {
 	}
 }
 
-func TestSMTPTrustBundle(t *testing.T) {
-	cfg, server, _ := fixture(t)
-	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.TLS.Certificates[0].Certificate[0]})
-	malformed := []byte("-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----\n")
-	path := filepath.Join(t.TempDir(), "ca.pem")
-	for _, line := range strings.Split(cfg, "\n") {
-		if _, ok := strings.CutPrefix(strings.TrimSpace(line), "ca_file:"); ok {
-			cfg = strings.Replace(cfg, line, "  ca_file: "+path, 1)
-			break
-		}
+func TestSMTPPEMFiles(t *testing.T) {
+	for _, file := range []struct{ setting, name, label string }{
+		{"ca_file:", "smtp-ca", "CERTIFICATE"},
+		{"cert_file:", "forms-cert", "CERTIFICATE"},
+		{"key_file:", "forms-key", "PRIVATE KEY"},
+	} {
+		t.Run(file.name, func(t *testing.T) {
+			cfg, server, _ := fixture(t)
+			var path string
+			for _, line := range strings.Split(cfg, "\n") {
+				if value, ok := strings.CutPrefix(strings.TrimSpace(line), file.setting); ok {
+					path = strings.TrimSpace(value)
+					break
+				}
+			}
+			valid, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			malformed := pem.EncodeToMemory(&pem.Block{Type: file.label, Bytes: []byte("invalid DER")})
+			contentsList := []string{string(valid) + string(malformed), string(malformed) + string(valid),
+				" " + string(valid), string(valid) + "\t" + string(valid), "\n \t\r\n"}
+			for _, contents := range contentsList {
+				if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+				s, err := load([]byte(cfg), "/nested/mail/forms", "smtp")
+				if s != nil || err == nil {
+					t.Fatal("accepted a partly malformed SMTP PEM file")
+				}
+				response := httptest.NewRecorder()
+				s.ServeHTTP(response, httptest.NewRequest("GET", api+"schema", nil))
+				if response.Code != 503 {
+					t.Fatalf("schema returned %d, want 503", response.Code)
+				}
+			}
+			if file.label == "CERTIFICATE" {
+				valid = []byte(string(valid) + " \t\r\n" + string(valid))
+			}
+			if err := os.WriteFile(path, valid, 0600); err != nil {
+				t.Fatal(err)
+			}
+			start(t, cfg, server)
+		})
 	}
-	for _, bundle := range [][]byte{append(append([]byte{}, ca...), malformed...), append(append([]byte{}, malformed...), ca...)} {
-		if err := os.WriteFile(path, bundle, 0600); err != nil {
-			t.Fatal(err)
-		}
-		if s, err := load([]byte(cfg), "/forms", "smtp"); s != nil || err == nil {
-			t.Fatal("accepted a partially malformed SMTP trust bundle")
-		}
-	}
-	if err := os.WriteFile(path, append(append([]byte{}, ca...), ca...), 0600); err != nil {
-		t.Fatal(err)
-	}
-	start(t, cfg, server)
 }
 func TestHTTP(t *testing.T) {
 	cfg, server, calls := fixture(t)
