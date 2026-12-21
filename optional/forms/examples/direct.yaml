@@ -1,4 +1,4 @@
-# Apply with the external admission policy, then verify the closed listener before granting permission.
+# Apply with the selected admission policy. Verify the closed listener before granting permission.
 apiVersion: v1
 kind: Service
 metadata: {name: workload-smtp, namespace: mailu}

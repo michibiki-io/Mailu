@@ -6,9 +6,12 @@ Run these commands at the repository root. Use an isolated Docker daemon with th
 python3 -m unittest discover tests/forms
 python3 -m unittest discover tests/release
 bash tests/forms/unit.sh
+python3 tests/forms/render.py --compose-examples
 node --check optional/forms/dev/app.js
 docker build -t mailu-forms45:local optional/forms
 ```
+
+The Compose render check uses the Docker Compose plugin. It also runs in CI and does not require Helm.
 
 The Go suite starts an HTTPS test issuer, uses a dedicated Redis on a container-only loopback network and exercises the SMTP client against temporary STARTTLS peers. It covers status ordering, duplicate keys, replay across clients, reservation contention, uncertain replies, weighted quota, concurrency, IPv6 aggregation, sender checks and TLS failures. Use an empty disposable Redis when running Go tests directly. The shared-state tests skip without TEST_REDIS.
 
