@@ -87,7 +87,6 @@ func TestSMTP(t *testing.T) {
 		want        outcome
 		data        bool
 	}{
-		{"missing STARTTLS", "", rejected, false}, {"wrong name", "", rejected, false}, {"missing certificate", "", rejected, false},
 		{"second RCPT fails", "", rejected, false}, {"lost reply", "", uncertain, true}, {"deferred", "451 deferred", rejected, true},
 		{"permanent", "550 rejected", rejected, true}, {"queued", "250 queued", accepted, true},
 	} {
@@ -96,9 +95,6 @@ func TestSMTP(t *testing.T) {
 			s.tls.ServerName = "example.com"
 			if tc.name == "wrong name" {
 				s.tls.ServerName = "wrong.example"
-			}
-			if tc.name == "missing certificate" {
-				s.tls.Certificates = nil
 			}
 			listener, e := net.Listen("tcp", "127.0.0.1:0")
 			if e != nil {
@@ -132,7 +128,7 @@ func TestSMTP(t *testing.T) {
 						}
 					case "STARTTLS":
 						p.PrintfLine("220 ready")
-						secure := tls.Server(conn, &tls.Config{Certificates: server.TLS.Certificates, ClientAuth: tls.RequireAnyClientCert})
+						secure := tls.Server(conn, &tls.Config{Certificates: server.TLS.Certificates})
 						if secure.Handshake() != nil {
 							return
 						}

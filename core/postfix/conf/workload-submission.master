@@ -1,21 +1,22 @@
-10028 inet n - n - - smtpd
+{{ WORKLOAD_SUBMISSION_LISTENER }} inet n - n - - smtpd
   -o smtpd_tls_security_level=encrypt
   -o smtpd_tls_wrappermode=no
   -o smtpd_tls_chain_files=
-  -o smtpd_tls_req_ccert={{ 'yes' if WORKLOAD_SUBMISSION_MTLS else 'no' }}
-  -o smtpd_tls_ask_ccert={{ 'yes' if WORKLOAD_SUBMISSION_MTLS else 'no' }}
-  -o smtpd_tls_CAfile={{ '/forms/client-ca.pem' if WORKLOAD_SUBMISSION_MTLS else '' }}
+  -o smtpd_tls_req_ccert=no
+  -o smtpd_tls_ask_ccert=no
+  -o smtpd_tls_CAfile=
   -o smtpd_tls_CApath=
-  -o smtpd_tls_cert_file=/forms/server.pem
-  -o smtpd_tls_key_file=/forms/server.key
+  -o smtpd_tls_cert_file=/submission/server.pem
+  -o smtpd_tls_key_file=/submission/server.key
   -o smtpd_sasl_auth_enable=no
   -o smtpd_authorized_xclient_hosts=
   -o smtpd_authorized_xforward_hosts=
-  -o mynetworks={{ SUBNET }}{% if SUBNET6 %},{{ "[{}]/{}".format(*SUBNET6.translate({91: None, 93: None}).split("/")) }}{% endif %}
+  -o mynetworks={{ '127.0.0.1/32' if WORKLOAD_SUBMISSION_LISTENER == '127.0.0.1:10028' else '0.0.0.0/0,[::]/0' }}
   -o smtpd_client_restrictions=permit_mynetworks,reject
   -o smtpd_helo_restrictions=
   -o smtpd_sender_restrictions=
   -o smtpd_relay_restrictions=permit_mynetworks,reject
+  -o milter_mail_macros=i,{client_addr},{client_name}
   -o smtpd_recipient_restrictions=check_recipient_access,pcre:/etc/postfix/mailbox_forward_access.cf
   -o smtpd_data_restrictions=reject_unauth_pipelining
   -o smtpd_end_of_data_restrictions=

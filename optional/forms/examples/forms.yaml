@@ -1,8 +1,6 @@
-store_url_file: /run/secrets/store
+store_url_file: /etc/mailu/forms-secrets/store
 smtp_tls:
-  ca_file: /run/secrets/smtp-ca
-  cert_file: /run/secrets/forms-cert
-  key_file: /run/secrets/forms-key
+  ca_file: /etc/mailu/forms-secrets/smtp-ca
 limits:
   body_bytes: 65536
   validate_concurrency: 16
@@ -14,11 +12,11 @@ introspection:
   clients:
     validation:
       client_id: validate
-      client_secret_file: /run/secrets/validate
+      client_secret_file: /etc/mailu/forms-secrets/validate
       expected_audience: contact-validate
     submission:
       client_id: sendmail
-      client_secret_file: /run/secrets/sendmail
+      client_secret_file: /etc/mailu/forms-secrets/sendmail
       expected_audience: contact-sendmail
 validation:
   required: {tag: required, code: validation_required, message: 入力してください。}

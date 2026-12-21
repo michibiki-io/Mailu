@@ -156,93 +156,145 @@ Messages pass through Rspamd and normal Postfix delivery. Recipients can
 be internal or external, and normal aliases and forwarding apply. Forms
 uses only the recipients in its configuration.
 
-The default ``mtls`` mode works in Compose and Kubernetes. It requires a
-client certificate issued by the CA assigned to workload submission.
-Kubernetes can alternatively use ``cilium`` mode, where a Cilium policy limits
-access to explicitly named namespace and ServiceAccount pairs. Clients in
-that mode still validate the server certificate.
+Both Forms and Submission are disabled by default. Enable the Submission
+flag on Admin and Postfix and pass the same value to Forms. With Forms
+enabled and Submission disabled, sendmail returns 503 before checking
+authorization. The Forms SMTP target defaults to ``workload-smtp``. Set
+``FORMS_SMTP_HOST`` to that name or the direct Service FQDN. The port stays
+10028. An invalid name disables sendmail while schema and validate remain
+available.
 
-Deployment
+Postfix defaults to ``WORKLOAD_SUBMISSION_MODE=tunnel`` when enabled. Both
+ends use a standard stunnel container, and Postfix and the sending tunnel
+listen on IPv4 loopback. The two stunnel processes use mutual TLS. The
+inner SMTP session still negotiates mandatory STARTTLS with Postfix.
+stunnel passes the original SMTP reply through without queueing a message.
+Use ``direct`` only in Kubernetes with verified external workload admission.
+Postfix checks the read-only allow-direct file and serves neither mode with
+invalid server credentials. In that case look for
+``WORKLOAD_SUBMISSION_CONFIG_ERROR`` in Postfix's startup logs.
+
+Certificates
+------------
+
+Issue a dedicated Postfix server certificate for ``workload-smtp`` in tunnel
+mode, or for the direct Service FQDN in direct mode. Use a matching private
+key. Supply only the CA bundle to SMTP clients. Remove any
+``cert_file`` and ``key_file`` entries from Forms' smtp_tls settings.
+
+For tunnel mode issue a separate receiver certificate for
+``workload-smtp-tunnel`` in Compose, or the receiver Service FQDN on
+Kubernetes. Issue a clientAuth certificate to each allowed sender through a
+dedicated client CA. The receiver trusts that CA. The sender checks the
+receiver's CA and DNS name, and resolves the receiver on each new connection.
+
+Keep keys in the process-specific Secret/file mounts. The example stunnel
+image runs as UID 65532. When using Compose bind-backed secrets, keep the
+containing directory restricted and ensure the mounted files are readable by
+their container users. After renewal, reload Postfix and recreate the tunnel
+containers with their owning Pods or Compose services before expiry. Confirm
+that new connections use the updated certificate.
+
+Compose
+-------
+
+The Compose examples use the default Mailu network and a dedicated
+``forms_http`` subnet. Set ``FORMS_DIR`` to an absolute configuration
+directory and set ``FORK_TAG``, ``DOMAIN`` and any web subpath in the Mailu
+environment file. Place forms.yaml, rspamd-logging.inc and the two
+stunnel configuration files from the examples in that directory.
+
+* ``client/`` contains smtp-ca, validate, sendmail and store. Use
+  ``redis://forms-store:6379/0`` for the example Redis.
+* ``server/`` contains server.pem and server.key for Postfix.
+* ``tunnel/`` contains receiver.pem, receiver.key, workload-ca.pem, forms.pem,
+  forms.key and receiver-ca.pem for the two tunnels.
+
+Use the base overlay alone for Forms without Submission. For both features,
+set ``FORMS_ENABLED=true``, select the ``forms`` profile, and include the
+tunnel overlay. If the base instance runs Webmail, also include
+``compose-webmail.yaml``. Use identical options for render and startup::
+
+    examples=optional/forms/examples
+    docker compose --env-file mailu.env --profile forms -f docker-compose.yml \
+      -f "$examples/compose.yaml" -f "$examples/compose.tunnel.yaml" config > compose-rendered.yaml
+    python3 tests/forms/render.py --compose compose-rendered.yaml
+    docker compose --env-file mailu.env --profile forms -f docker-compose.yml \
+      -f "$examples/compose.yaml" -f "$examples/compose.tunnel.yaml" up -d
+
+With Forms disabled keep ``FORMS_ENABLED=false`` and omit the profile. The
+receiver can continue serving other authorized workloads. Give each workload
+its own client certificate and sender tunnel sharing that workload's
+namespace. Avoid host networking. Attach the SMTP name ``workload-smtp`` to
+127.0.0.1 in each sender workload. The example attaches the receiver name as
+an alias of the Postfix container. When recreating a namespace owner,
+recreate its corresponding tunnel container in the same operation. To
+disable Submission or correct a mistaken mode, use the previous enabled
+configuration to stop any existing tunnels explicitly before leaving the
+overlay out. When disabling Forms alone also stop its existing containers.
+
+Kubernetes
 ----------
 
-Issue a server certificate with a DNS SAN of ``smtp`` for Compose or
-``workload-smtp`` for Kubernetes. For mutual TLS, also issue a client
-certificate with clientAuth usage. For Forms, use PEM certificate files containing only
-certificate blocks and a key file containing one matching unencrypted
-private key block. Start PEM markers at the beginning of their lines.
-Keep the CA signing keys offline. Create two directories outside the
-repository.
+Use official chart 2.8.0, with release name and namespace ``mailu`` in the
+examples. Adapt namespace, Service selectors, Pod CIDR and DNS SANs for
+other deployments. Apply ``resources.yaml`` for the Forms store and create the
+Forms configuration and client Secrets as shown by the Compose file layout.
+Mount ``submission-server`` with keys server.pem and server.key. Use the base
+``helm.yaml`` for Forms without Submission.
 
-* ``server/`` holds server.pem, server.key and client-ca.pem for Postfix.
-* ``client/`` holds smtp-ca (server CA), forms-cert, forms-key, validate
-  and sendmail (issuer secrets), and store containing
-  ``redis://forms-store:6379/0`` for the isolated examples.
-  Ensure UID 65532 can read the mounted client files. Restrict host access.
+Select either ``values-tunnel.yaml`` and ``tunnel.yaml`` or
+``values-direct.yaml`` and ``direct.yaml`` in addition to the base. Keep every
+existing entry when merging Helm list values, including the Forms sidecar,
+mounts and container environment. Set the same WEB_BASE_PATH in the front,
+Forms, Admin and Webmail. The overlays copy lists, so update the copied
+paths and Forms DOMAIN for your deployment. For shared Submission without
+Forms, disable Forms in front and Admin and remove the Forms container
+and Forms sender from the final front list. Host networking is unsupported
+for Postfix and all tunnel namespace owners.
 
-For Compose place forms.yaml and the example rspamd-logging.inc beside
-the two directories. Export FORMS_DIR with that absolute directory and
-FORK_TAG with the selected release. Set DOMAIN and WEB_BASE_PATH in the
-Mailu environment file and pass it to Compose with ``--env-file``. Compose
-uses one interpolated WEB_BASE_PATH for all four services. Shell variables
-take precedence over the file. If the base instance runs Webmail, append
-``-f optional/forms/examples/compose-webmail.yaml`` after the Forms overlay
-and before the subcommand in both commands below.
-Check that the example subnet is
-unused and the Mailu network is named default in Compose. Keep one Forms
-instance. Only front and Forms join forms_http. The fixed front address
-leaves the Forms IP free during late startup. No port is published::
+In tunnel mode mount Secrets ``postfix-tunnel`` (receiver-cert, receiver-key,
+workload-ca) and ``forms-tunnel`` (sender-cert, sender-key, receiver-ca). The
+included receiver and sender use matching ``tunnel.yaml`` ConfigMap
+settings. Adjust its FQDN if the namespace or cluster DNS suffix differs.
+Give other authorized workloads their own sender containers and Secrets.
+When chart NetworkPolicy is enabled, allow selected cross-namespace
+senders to the receiver on TCP 10465. No Service exposes TCP 10028 in this mode::
 
-    docker compose --env-file mailu.env -f docker-compose.yml -f optional/forms/examples/compose.yaml config
-    docker compose --env-file mailu.env -f docker-compose.yml -f optional/forms/examples/compose.yaml up -d
+    helm template mailu "$CHART" -n mailu -f instance.yaml -f "$examples/helm.yaml" \
+      -f "$examples/values-tunnel.yaml" > rendered.yaml
+    python3 tests/forms/render.py --kubernetes rendered.yaml "$examples/tunnel.yaml"
 
-For official chart 2.8.0 use release name mailu and the actual Pod CIDR for
-subnet. Adapt the Admin service name and selectors if the release name
-changes. Set the Forms sidecar's DOMAIN to the instance domain and edit the
-shared WEB_BASE_PATH value under front.extraEnvVars. The YAML anchor in the
-example applies that value to front, Forms, Admin and enabled Webmail.
-Merge existing extraEnvVars and volumes explicitly since Helm replaces
-lists. With the intended namespace and context selected::
+For Cilium direct, assign the front Deployment the dedicated
+``mailu-front`` ServiceAccount through your Helm post-renderer or GitOps
+patch. The supplied Cilium policy allows explicitly listed namespace and
+ServiceAccount pairs including those outside the release. Its denies take
+precedence over the chart's broad allow-internal on 10028 only. Preserve
+the cluster-wide Cilium settings. Apply the policy and the direct Service
+before the permit and validate the rendered closed stage::
 
-    kubectl create configmap forms-config --from-file="$FORMS_DIR/forms.yaml"
-    kubectl create secret generic forms-client --from-file="$FORMS_DIR/client"
-    kubectl create secret generic forms-server --from-file="$FORMS_DIR/server"
-    kubectl create configmap forms-rspamd-logging --from-file=logging.inc=optional/forms/examples/rspamd-logging.inc
-    kubectl apply -f optional/forms/examples/resources.yaml
-    helm upgrade --install mailu mailu/mailu --version 2.8.0 -f instance.yaml \
-      -f optional/forms/examples/helm.yaml --set subnet="$POD_CIDR"
+    python3 tests/forms/render.py --admission cilium --direct-closed --kubernetes direct-rendered.yaml \
+      "$examples/direct.yaml" "$examples/cilium-submission.yaml"
 
-The overlay mounts client credentials only in the sidecar and server
-credentials only in Postfix. The separate ClusterIP selects Postfix on
-10028. The chart's Service is unchanged. Chart NetworkPolicies permit
-same-release traffic and front egress. The Redis ingress policy selects
-front. Use an enforcing CNI and allow DNS, issuer, Admin, Redis and SMTP
-traffic under any additional policies. The Service alone does not restrict
-sources. The sidecar binds loopback and has exec liveness only. Dependency
-errors leave existing front readiness independent. A missing image, mount
-failure, crash or Pod restart may remove the Pod from service. Recreate
-workloads after changes. For rollback disable Forms first, allow in-flight
-work to finish and retain Redis through the result lookup window.
+From an allowed Pod, the closed listener must return connection refused
+through the Service and Pod IP. Unauthorized clients must time out or
+produce a policy drop. Confirm TCP 25 still works for existing clients.
+Verify node and hostNetwork sources as well. Validate the opening stage,
+apply the separate permit, recreate Postfix and repeat the checks::
 
-For Cilium, apply ``optional/forms/examples/cilium-submission.yaml`` with
-the release namespace, labels and allowed ServiceAccounts for your
-installation. Keep the Cilium agent's default ``allowLocalhost=auto``
-setting. The explicit deny on TCP 10028 includes node identities.
-Assign the front Deployment its own
-ServiceAccount using a GitOps patch or Helm post-renderer. Keep the allowed
-namespace and ServiceAccount pairs in both the allow and deny rules.
-The explicit denies are scoped to TCP 10028 and take precedence over the
-chart's same-release rule. Before switching modes, verify that an allowed
-Pod can connect and that unauthorized Pods, including Pods from the same
-Mailu release, cannot reach the port via either the Service or the Postfix
-Pod IP. Check both paths from the Postfix node as well, and verify existing
-Mailu ports and probes. The example was exercised with Cilium 1.20.6.
+    python3 tests/forms/render.py --admission cilium --kubernetes direct-rendered.yaml \
+      "$examples/direct.yaml" "$examples/cilium-submission.yaml" "$examples/direct-permit.yaml"
 
-Set ``WORKLOAD_SUBMISSION_MODE=cilium`` on Postfix and the Forms sidecar
-only after the policy is enforced. Omit ``cert_file`` and
-``key_file`` in forms.yaml and remove the client certificate, key and
-client CA from the mounts. Keep the server certificate, key and the CA
-used by clients to verify the server. The client uses its native SMTP
-STARTTLS connection to ``workload-smtp:10028``.
+Other admission providers require the same observed isolation and can use
+``--admission external`` for the render checks. On removal delete the permit,
+recreate Postfix and confirm the old listener is gone on every Pod before
+removing the policy. Removing only the permission file does not affect a
+running listener. The normal Postfix Service keeps its existing ports.
+
+Runtime connection failures affect only Submission. A failed sidecar
+startup, Pod restart or missing required volume can make a front or
+Postfix Pod unavailable. For rollback stop new Forms submissions first
+and retain Redis through the result lookup window.
 
 Both deployment overlays apply a Rspamd logging override at warning level
 without message-level details. This is shared by the installation's spam

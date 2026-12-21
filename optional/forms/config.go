@@ -30,9 +30,7 @@ var embedded string
 type Config struct {
 	Store string `yaml:"store_url_file"`
 	TLS   struct {
-		CA   string `yaml:"ca_file"`
-		Cert string `yaml:"cert_file"`
-		Key  string `yaml:"key_file"`
+		CA string `yaml:"ca_file"`
 	} `yaml:"smtp_tls"`
 	Limits struct {
 		Body     int64 `yaml:"body_bytes"`
@@ -219,21 +217,7 @@ func smtpTrustPool(path string) *x509.CertPool {
 	return pool
 }
 
-func smtpClientCertificate(certPath, keyPath string) tls.Certificate {
-	certPEM := readSMTPPEM(certPath)
-	keyPEM := readSMTPPEM(keyPath)
-	// The standard loader checks the key pair but can skip extra PEM data.
-	chain := smtpCertificates(certPEM)
-	block, rest := readSMTPBlock(keyPEM)
-	require(len(bytes.TrimSpace(rest)) == 0)
-	require(block.Type == "PRIVATE KEY" || block.Type == "RSA PRIVATE KEY" || block.Type == "EC PRIVATE KEY")
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	require(err == nil && len(cert.Certificate) == len(chain))
-	for i, parsed := range chain {
-		require(bytes.Equal(cert.Certificate[i], parsed.Raw))
-	}
-	return cert
-}
+var smtpHost = regexp.MustCompile(`^workload-smtp(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.svc(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)?$`)
 
 func load(data []byte, mount, host string) (s *Service, err error) {
 	// Validator panics on unknown tags. Treat all setup failures as unavailable.
@@ -260,18 +244,14 @@ func load(data []byte, mount, host string) (s *Service, err error) {
 		require(strings.TrimSpace(name) != "" && strings.TrimSpace(v.ID) != "" && strings.TrimSpace(v.Audience) != "" && !ids[v.ID] && !auds[v.Audience] && !secrets[v.secret])
 		ids[v.ID], auds[v.Audience], secrets[v.secret] = true, true, true
 	}
-	var certs []tls.Certificate
-	switch value(os.Getenv("WORKLOAD_SUBMISSION_MODE"), "mtls") {
-	case "mtls":
-		certs = []tls.Certificate{smtpClientCertificate(c.TLS.Cert, c.TLS.Key)}
-	case "cilium":
-		require(c.TLS.Cert == "" && c.TLS.Key == "" && host == "workload-smtp")
-	default:
-		require(false)
-	}
 	roots := smtpTrustPool(c.TLS.CA)
-	require(host == "smtp" || host == "workload-smtp")
-	s = &Service{Config: c, tls: &tls.Config{RootCAs: roots, Certificates: certs, ServerName: host, MinVersion: tls.VersionTLS12}, routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)}, issuer: httpClient(a.Timeout)}
+	if len(host) > 253 || !smtpHost.MatchString(host) {
+		host = ""
+	}
+	s = &Service{Config: c, submissionEnabled: strings.EqualFold(os.Getenv("WORKLOAD_SUBMISSION_ENABLED"), "true"),
+		tls:    &tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS12},
+		routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)},
+		issuer: httpClient(a.Timeout)}
 	s.initRules()
 	forms := map[string]bool{}
 	for _, f := range c.Forms {

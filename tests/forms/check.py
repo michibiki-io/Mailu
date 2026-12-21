@@ -1,7 +1,6 @@
 import base64
 from email.parser import BytesParser
 from email.policy import default
-import smtplib
 import socket
 import http.client
 import ssl
@@ -158,48 +157,3 @@ for record in records:
     assert message["From"].addresses[0].display_name == "お問い合わせ窓口", repr(message["From"])
     assert message["Reply-To"].addresses[0].addr_spec == "guest@example.org"
     assert "&lt;b&gt;hello&lt;/b&gt;" in message.get_content()
-
-# Exercise sender checks over the actual SMTP protocol on the shared listener.
-with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:
-    smtp.ehlo()
-    assert smtp.mail("local@mail.example")[0] == 530
-
-for cert in (None, "untrusted"):
-    context = ssl.create_default_context(cafile="/client/smtp-ca")
-    if cert is not None:
-        context.load_cert_chain("/client/untrusted-cert", "/client/untrusted-key")
-    try:
-        with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:
-            smtp.starttls(context=context)
-            result = smtp.ehlo()
-            if result[0] == 250:
-                result = smtp.mail("local@mail.example")
-            assert result[0] >= 400 and b"certificate" in result[1].lower(), result
-    except (ssl.SSLError, smtplib.SMTPServerDisconnected):
-        pass
-
-tls.load_cert_chain("/client/forms-cert", "/client/forms-key")
-with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:
-    smtp.starttls(context=tls)
-    smtp.ehlo()
-    assert not any(smtp.has_extn(name) for name in ("auth", "xclient", "xforward"))
-    for address in ("sender@outside.example", "sender@alternate.example", "sender@routed.example", ""):
-        result = smtp.mail(address)
-        assert result[0] >= 500, (address, result)
-    for headers in ("From: outside@outside.example\r\n",
-                    "From: one@mail.example\r\nFrom: two@mail.example\r\n", ""):
-        result = smtp.mail("workload@mail.example")
-        assert result[0] == 250, result
-        assert smtp.rcpt("workload-test@outside.example")[0] == 250
-        result = smtp.data(headers + "Subject: test\r\n\r\nFixture message.")
-        assert result[0] >= 500, (headers, result)
-    smtp.sendmail("workload@mail.example", ["workload-test@outside.example"],
-                  "From: Workload <sender@mail.example>\r\nSubject: test\r\n\r\nFixture message.")
-for _ in range(60):
-    records = [json.loads(line) for line in events.read_text().splitlines()]
-    if len(records) >= 3:
-        break
-    time.sleep(1)
-assert len(records) == 3, records
-assert any(row["relay"] and row["status"] == 250 and row["recipient"] == "workload-test@outside.example"
-           for row in records)

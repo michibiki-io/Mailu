@@ -34,7 +34,7 @@ echo fixture-validation >"$work/validate"
 echo fixture-submission >"$work/sendmail"
 "${k[@]}" create secret generic forms-client --from-file=store="$work/store" \
     --from-file=validate="$work/validate" --from-file=sendmail="$work/sendmail" \
-    --from-file=forms-key="$work/key" --from-file=forms-cert="$work/crt" --from-file=smtp-ca="$work/crt"
+    --from-file=smtp-ca="$work/crt"
 sed -e 's/auth.example.com/127.0.0.1:8443/' -e 's/^        requests_per_minute: 60/        requests_per_minute: 1/' optional/forms/examples/forms.yaml >"$work/forms.yaml"
 "${k[@]}" create configmap forms-config --from-file="$work/forms.yaml"
 python3 - "$name" >"$work/values.yaml" <<'PY'

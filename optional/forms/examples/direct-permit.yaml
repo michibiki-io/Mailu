@@ -1,0 +1,7 @@
+# Apply after proving the direct NetworkPolicy reaches-denial distinction.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: submission-permit, namespace: mailu}
+data:
+  allow-direct: |
+    allow-direct=true

@@ -16,7 +16,8 @@ def require_forms():
 
 @internal.get("/workload-submission/domains")
 def submission_domains():
-    if os.environ.get("WORKLOAD_SUBMISSION_ENABLED", "").lower() != "true":
+    if all(os.environ.get(flag, "").lower() != "true"
+           for flag in ("FORMS_ENABLED", "WORKLOAD_SUBMISSION_ENABLED")):
         abort(404)
     return jsonify([domain.name for domain in models.Domain.query.all()])
 

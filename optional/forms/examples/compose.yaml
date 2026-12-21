@@ -5,7 +5,7 @@ services:
   front:
     image: ghcr.io/michibiki-io/mailu-nginx:${FORK_TAG:?}
     environment:
-      FORMS_ENABLED: "true"
+      FORMS_ENABLED: ${FORMS_ENABLED:-false}
       FORMS_HTTP_HOST: forms-http
       WEB_FORMS: ${WEB_FORMS:-/forms}
       WEB_BASE_PATH: ${WEB_BASE_PATH:-}
@@ -15,32 +15,29 @@ services:
   admin:
     image: ghcr.io/michibiki-io/mailu-admin:${FORK_TAG:?}
     environment:
-      FORMS_ENABLED: "true"
-      WORKLOAD_SUBMISSION_ENABLED: "true"
+      FORMS_ENABLED: ${FORMS_ENABLED:-false}
+      WORKLOAD_SUBMISSION_ENABLED: "false"
       WEB_BASE_PATH: ${WEB_BASE_PATH:-}
   smtp:
     image: ghcr.io/michibiki-io/mailu-postfix:${FORK_TAG:?}
     environment:
-      WORKLOAD_SUBMISSION_ENABLED: "true"
-      WORKLOAD_SUBMISSION_MODE: mtls
-    secrets:
-      - {source: server-key, target: /forms/server.key}
-      - {source: server-cert, target: /forms/server.pem}
-      - {source: client-ca, target: /forms/client-ca.pem}
+      WORKLOAD_SUBMISSION_ENABLED: "false"
   antispam:
     configs:
       - {source: forms-rspamd-logging, target: /etc/rspamd/override.d/logging.inc}
   forms:
+    profiles: [forms]
+    extra_hosts: [workload-smtp:127.0.0.1]
     image: ghcr.io/michibiki-io/mailu-forms:${FORK_TAG:?}
     restart: unless-stopped
     environment:
-      FORMS_ENABLED: "true"
+      FORMS_ENABLED: ${FORMS_ENABLED:-false}
       WEB_FORMS: ${WEB_FORMS:-/forms}
       WEB_BASE_PATH: ${WEB_BASE_PATH:-}
       DOMAIN: ${DOMAIN:?}
       FORMS_BIND: 172.31.98.2
-      FORMS_SMTP_HOST: smtp
-      WORKLOAD_SUBMISSION_MODE: mtls
+      FORMS_SMTP_HOST: workload-smtp
+      WORKLOAD_SUBMISSION_ENABLED: "false"
       FORMS_ADMIN_URL: http://admin:8080
     networks:
       default: {}
@@ -50,10 +47,15 @@ services:
         ipv4_address: 172.31.98.2
     volumes:
       - ${FORMS_DIR:?}/forms.yaml:/config/forms.yaml:ro
-    secrets: [store, validate, sendmail, smtp-ca, forms-cert, forms-key]
+    secrets:
+      - {source: store, target: /etc/mailu/forms-secrets/store}
+      - {source: validate, target: /etc/mailu/forms-secrets/validate}
+      - {source: sendmail, target: /etc/mailu/forms-secrets/sendmail}
+      - {source: smtp-ca, target: /etc/mailu/forms-secrets/smtp-ca}
     healthcheck:
       test: [CMD, /forms, health]
   forms-store:
+    profiles: [forms]
     image: redis:8.8.2-trixie
     restart: unless-stopped
     command: [redis-server, --appendonly, "yes", --appendfsync, always, --maxmemory-policy, noeviction]
@@ -68,12 +70,7 @@ networks:
     ipam:
       config: [{subnet: 172.31.98.0/24}]
 secrets:
-  server-key: {file: "${FORMS_DIR}/server/server.key"}
-  server-cert: {file: "${FORMS_DIR}/server/server.pem"}
-  client-ca: {file: "${FORMS_DIR}/server/client-ca.pem"}
   smtp-ca: {file: "${FORMS_DIR}/client/smtp-ca"}
-  forms-cert: {file: "${FORMS_DIR}/client/forms-cert"}
-  forms-key: {file: "${FORMS_DIR}/client/forms-key"}
   store: {file: "${FORMS_DIR}/client/store"}
   validate: {file: "${FORMS_DIR}/client/validate"}
   sendmail: {file: "${FORMS_DIR}/client/sendmail"}

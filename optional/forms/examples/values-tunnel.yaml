@@ -1,0 +1,104 @@
+# Helm overlay after helm.yaml for a release named mailu in namespace mailu.
+# Helm replaces lists. Keep all local entries when composing these lists.
+front:
+  extraVolumes:
+  - name: forms-config
+    configMap:
+      name: forms-config
+  - name: forms-client
+    secret:
+      secretName: forms-client
+  - name: stunnel-config
+    configMap:
+      name: submission-tunnel
+  - name: forms-tunnel
+    secret:
+      secretName: forms-tunnel
+  extraContainers:
+  - name: forms
+    image: ghcr.io/michibiki-io/mailu-forms:2024.06.80-r2
+    env:
+    - name: FORMS_ENABLED
+      value: 'true'
+    - name: FORMS_BIND
+      value: 127.0.0.1
+    - name: FORMS_SMTP_HOST
+      value: workload-smtp
+    - name: WORKLOAD_SUBMISSION_ENABLED
+      value: 'true'
+    - name: FORMS_ADMIN_URL
+      value: http://mailu-admin:8080
+    - name: WEB_FORMS
+      value: /forms
+    - name: WEB_BASE_PATH
+      value: ''
+    - name: DOMAIN
+      value: example.com
+    volumeMounts:
+    - name: forms-config
+      mountPath: /config
+      readOnly: true
+    - name: forms-client
+      mountPath: /etc/mailu/forms-secrets
+      readOnly: true
+    livenessProbe:
+      exec:
+        command:
+        - /forms
+        - health
+      timeoutSeconds: 3
+      periodSeconds: 15
+  - name: forms-tunnel
+    image: cgr.dev/chainguard/stunnel@sha256:a2aa25d464ab117be7014ffc67b287152d88781c884a5fa52754218185474c09
+    args:
+    - /etc/stunnel/sender.conf
+    volumeMounts:
+    - name: stunnel-config
+      mountPath: /etc/stunnel
+      readOnly: true
+    - name: forms-tunnel
+      mountPath: /etc/mailu/submission-tls
+      readOnly: true
+  hostAliases:
+  - ip: 127.0.0.1
+    hostnames:
+    - workload-smtp
+postfix:
+  extraEnvVars:
+  - name: WORKLOAD_SUBMISSION_ENABLED
+    value: 'true'
+  extraVolumes:
+  - name: submission-server
+    secret:
+      secretName: submission-server
+      optional: true
+  - name: stunnel-config
+    configMap:
+      name: submission-tunnel
+  - name: postfix-tunnel
+    secret:
+      secretName: postfix-tunnel
+  extraVolumeMounts:
+  - name: submission-server
+    mountPath: /submission
+    readOnly: true
+  extraContainers:
+  - name: postfix-tunnel
+    image: cgr.dev/chainguard/stunnel@sha256:a2aa25d464ab117be7014ffc67b287152d88781c884a5fa52754218185474c09
+    args:
+    - /etc/stunnel/receiver.conf
+    volumeMounts:
+    - name: stunnel-config
+      mountPath: /etc/stunnel
+      readOnly: true
+    - name: postfix-tunnel
+      mountPath: /etc/mailu/submission-tls
+      readOnly: true
+admin:
+  extraEnvVars:
+  - name: FORMS_ENABLED
+    value: 'true'
+  - name: WORKLOAD_SUBMISSION_ENABLED
+    value: 'true'
+  - name: WEB_BASE_PATH
+    value: ''

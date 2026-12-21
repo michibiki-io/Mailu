@@ -25,14 +25,15 @@ var version = "dev"
 
 type Service struct {
 	*Config
-	db        *redis.Client
-	issuer    *http.Client
-	tls       *tls.Config
-	routes    map[string]*Form
-	slots     map[string]chan struct{}
-	patterns  map[string]*regexp.Regexp
-	validator *playground.Validate
-	deliver   func(context.Context, *Mail, []byte) outcome
+	submissionEnabled bool
+	db                *redis.Client
+	issuer            *http.Client
+	tls               *tls.Config
+	routes            map[string]*Form
+	slots             map[string]chan struct{}
+	patterns          map[string]*regexp.Regexp
+	validator         *playground.Validate
+	deliver           func(context.Context, *Mail, []byte) outcome
 }
 
 var counts [600]atomic.Uint64
@@ -116,6 +117,12 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) result {
 		}}
 	}
 	send := op == "sendmail"
+	if send && !s.submissionEnabled {
+		return result{code: 503, outcome: "submission_disabled"}
+	}
+	if send && s.tls.ServerName == "" {
+		return result{code: 503, outcome: "smtp_host_invalid"}
+	}
 	if send && !f.ready.Load() {
 		return result{code: 503, outcome: "sender_unverified"}
 	}

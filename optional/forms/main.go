@@ -51,23 +51,34 @@ func main() {
 	var h http.Handler = http.NotFoundHandler()
 	if strings.EqualFold(os.Getenv("FORMS_ENABLED"), "true") {
 		b, _ := os.ReadFile("/config/forms.yaml")
-		s, e := load(b, os.Getenv("WEB_BASE_PATH")+value(os.Getenv("WEB_FORMS"), "/forms"), value(os.Getenv("FORMS_SMTP_HOST"), "smtp"))
+		s, e := load(b, os.Getenv("WEB_BASE_PATH")+value(os.Getenv("WEB_FORMS"), "/forms"), value(os.Getenv("FORMS_SMTP_HOST"), "workload-smtp"))
 		h = s
 		if e != nil {
 			slog.Error("invalid forms configuration")
 		} else {
 			s.deliver = s.smtp
-			for _, f := range s.Forms {
-				go func() {
-					for !f.checkSender(value(os.Getenv("FORMS_ADMIN_URL"), "http://admin:8080")) {
-						time.Sleep(5 * time.Second)
-					}
-				}()
+			if s.submissionEnabled {
+				if s.tls.ServerName == "" {
+					slog.Error("invalid forms SMTP hostname")
+				} else {
+					s.checkSenders()
+				}
 			}
 		}
 	}
 	server := http.Server{Handler: h, Addr: value(os.Getenv("FORMS_BIND"), "127.0.0.1") + ":18080", ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	if server.ListenAndServe() != nil {
 		os.Exit(1)
+	}
+}
+
+func (s *Service) checkSenders() {
+	admin := value(os.Getenv("FORMS_ADMIN_URL"), "http://admin:8080")
+	for _, f := range s.Forms {
+		go func() {
+			for !f.checkSender(admin) {
+				time.Sleep(5 * time.Second)
+			}
+		}()
 	}
 }

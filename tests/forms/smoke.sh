@@ -13,28 +13,33 @@ cleanup() {
     rm -rf "$dir"
 }
 trap cleanup EXIT
-mkdir "$dir"/{client,server,overrides}
+mkdir "$dir"/{client,server,overrides,tunnel}
 cat tests/forwarding/postfix.cf >"$dir/postfix.cf"
 cert() {
     openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=$1" \
         -addext "subjectAltName=DNS:$1,DNS:issuer,DNS:webfront" -out "$2" -keyout "$3" 2>/dev/null
 }
-cert smtp "$dir/cert.pem" "$dir/key.pem"
-cert forms "$dir/client/forms-cert" "$dir/client/forms-key"
+cert workload-smtp "$dir/cert.pem" "$dir/key.pem"
+cert workload-smtp-tunnel "$dir/tunnel/receiver.pem" "$dir/tunnel/receiver.key"
+cert forms "$dir/tunnel/forms.pem" "$dir/tunnel/forms.key"
 cert untrusted "$dir/client/untrusted-cert" "$dir/client/untrusted-key"
-cp "$dir/client/forms-cert" "$dir/server/client-ca.pem"
+cp "$dir/tunnel/receiver.pem" "$dir/tunnel/receiver-ca.pem"
+cp "$dir/tunnel/receiver.pem" "$dir/client/receiver-ca"
+cp "$dir/tunnel/forms.pem" "$dir/tunnel/workload-ca.pem"
 cp "$dir/key.pem" "$dir/server/server.key"
 cp "$dir/cert.pem" "$dir/server/server.pem"
 cp "$dir/cert.pem" "$dir/client/smtp-ca"
+chmod 644 "$dir/tunnel/"*.key
 echo redis://store:6379 >"$dir/client/store"
 for op in validate sendmail; do echo test-$op >"$dir/client/$op"; done
-chmod 644 "$dir/client/forms-key"
 sed -e 's/auth.example.com/issuer:8443/' -e "s/bounces@example.com/'\"Local\"@MAIL.EXAMPLE'/" \
     -e 's/sales@example.com/submission-alias@mail.example, form-test@outside.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
-"${compose[@]}" up -d admin redis antispam relay smtp issuer store webfront
+"${compose[@]}" up -d admin redis antispam relay smtp issuer store webfront postfix-tunnel
 "${compose[@]}" run --rm --no-deps check offline
-"${compose[@]}" up -d forms
+"${compose[@]}" up -d forms forms-tunnel workload workload-tunnel
 "${compose[@]}" run --rm --no-deps check direct
+"${compose[@]}" exec -T workload python3 /submission.py tunnel-reject
+"${compose[@]}" exec -T workload python3 /submission.py
 if "${compose[@]}" logs --no-color antispam | grep -F 'guest@example.org' >/dev/null; then
     echo 'The scanner logged the synthetic visitor address' >&2
     exit 1
@@ -60,7 +65,7 @@ rm "$dir/overrides/forms.conf"
 export FLAVOR=notls TRUSTED=172.30.247.240
 for WEB_BASE_PATH in /mailu /nested/mail; do
     export WEB_BASE_PATH
-    "${compose[@]}" up -d --no-deps webfront forms
+    "${compose[@]}" up -d --no-deps webfront forms forms-tunnel
     "${compose[@]}" run --rm --no-deps check external "$WEB_BASE_PATH"
 done
 export FORMS_TEST_ROOT_REDIRECT=/fallback
@@ -113,5 +118,5 @@ WEB_FORMS=/mail FORMS_TEST_API=false "${compose[@]}" up -d --no-deps webfront
 # Give Forms a larger limit than the main nginx server and exercise the
 # configured boundary through the actual public proxy.
 sed -i 's/body_bytes: 65536/body_bytes: 12582912/' "$dir/forms.yaml"
-FORMS_TEST_MESSAGE_SIZE_LIMIT=1048576 "${compose[@]}" up -d --force-recreate --no-deps forms webfront
+FORMS_TEST_MESSAGE_SIZE_LIMIT=1048576 "${compose[@]}" up -d --force-recreate --no-deps forms forms-tunnel webfront
 "${compose[@]}" run --rm --no-deps check body_limit

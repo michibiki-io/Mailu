@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -22,6 +21,7 @@ const allowed = "https://www.example.com:443"
 func fixture(t *testing.T) (string, *httptest.Server, *atomic.Int32) {
 	t.Helper()
 	t.Setenv("DOMAIN", "example.com")
+	t.Setenv("WORKLOAD_SUBMISSION_ENABLED", "true")
 	var calls atomic.Int32
 	var used sync.Map
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,12 +55,8 @@ func fixture(t *testing.T) (string, *httptest.Server, *atomic.Int32) {
 	t.Cleanup(server.Close)
 	dir := t.TempDir()
 	cert := server.TLS.Certificates[0]
-	key, e := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
-	if e != nil {
-		t.Fatal(e)
-	}
 	crt := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
-	for name, v := range map[string]string{"store": value(os.Getenv("TEST_REDIS"), "redis://127.0.0.1:1"), "validate": "test-validate", "sendmail": "test-sendmail", "smtp-ca": crt, "forms-cert": crt, "forms-key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))} {
+	for name, v := range map[string]string{"store": value(os.Getenv("TEST_REDIS"), "redis://127.0.0.1:1"), "validate": "test-validate", "sendmail": "test-sendmail", "smtp-ca": crt} {
 		if e := os.WriteFile(dir+"/"+name, []byte(v), 0600); e != nil {
 			t.Fatal(e)
 		}
@@ -69,11 +65,11 @@ func fixture(t *testing.T) (string, *httptest.Server, *atomic.Int32) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	return strings.NewReplacer("/run/secrets", dir, "https://auth.example.com", server.URL).Replace(string(b)), server, &calls
+	return strings.NewReplacer("/etc/mailu/forms-secrets", dir, "https://auth.example.com", server.URL).Replace(string(b)), server, &calls
 }
 func start(t *testing.T, cfg string, server *httptest.Server) *Service {
 	t.Helper()
-	s, e := load([]byte(cfg), "/nested/mail/forms", "smtp")
+	s, e := load([]byte(cfg), "/nested/mail/forms", "workload-smtp")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -104,8 +100,8 @@ func TestConfig(t *testing.T) {
 			t.Fatalf("expected canonical local mailboxes, got %q and %v", form.Mail.Envelope, form.Mail.Recipients)
 		}
 	}
-	for _, pair := range [][2]string{{"600", "30"}, {"client: submission", "client: validation"}, {"contact-sendmail", "contact-validate"}, {"client_id: sendmail", "client_id: validate"}, {"forms-key", "smtp-ca"}, {"email, label", "fields, label"}, {"message, label", "email, label"}, {"recipients:", "bad:"}, {"[sales@example.com]", "[sales@example.com, sales@example.com]"}, {"[required, length]", "[missing]"}, {"tag: max=4000", "pattern: '['"}, {"https://127", "http://127"}, {"subject: Web お問い合わせ", "subject: \"a\\nb\""}, {"submissions_per_hour: 20", "submissions_per_hour: 0"}} {
-		if _, e := load([]byte(strings.Replace(cfg, pair[0], pair[1], 1)), "/forms", "smtp"); e == nil {
+	for _, pair := range [][2]string{{"600", "30"}, {"client: submission", "client: validation"}, {"contact-sendmail", "contact-validate"}, {"client_id: sendmail", "client_id: validate"}, {"email, label", "fields, label"}, {"message, label", "email, label"}, {"recipients:", "bad:"}, {"[sales@example.com]", "[sales@example.com, sales@example.com]"}, {"[required, length]", "[missing]"}, {"tag: max=4000", "pattern: '['"}, {"https://127", "http://127"}, {"subject: Web お問い合わせ", "subject: \"a\\nb\""}, {"submissions_per_hour: 20", "submissions_per_hour: 0"}} {
+		if _, e := load([]byte(strings.Replace(cfg, pair[0], pair[1], 1)), "/forms", "workload-smtp"); e == nil {
 			t.Errorf("accepted %v", pair)
 		}
 	}
@@ -115,7 +111,7 @@ func TestExplicitMailTemplate(t *testing.T) {
 	cfg, server, _ := fixture(t)
 	t.Chdir(t.TempDir())
 	cfg = strings.Replace(cfg, "      envelope_from:", "      template_path: default_mail_template.html\n      envelope_from:", 1)
-	if s, err := load([]byte(cfg), "/forms", "smtp"); s != nil || err == nil {
+	if s, err := load([]byte(cfg), "/forms", "workload-smtp"); s != nil || err == nil {
 		t.Fatal("accepted missing explicit mail template")
 	}
 	if err := os.WriteFile("default_mail_template.html", []byte("<p>Operator template {{ message }}</p>"), 0600); err != nil {
@@ -128,38 +124,41 @@ func TestExplicitMailTemplate(t *testing.T) {
 	}
 }
 
-func TestCiliumSubmissionTLS(t *testing.T) {
-	cfg, _, _ := fixture(t)
-	t.Setenv("WORKLOAD_SUBMISSION_MODE", "cilium")
-	var lines []string
-	for _, line := range strings.Split(cfg, "\n") {
-		setting := strings.TrimSpace(line)
-		if !strings.HasPrefix(setting, "cert_file:") && !strings.HasPrefix(setting, "key_file:") {
-			lines = append(lines, line)
+func TestSubmissionTargetAndEnablement(t *testing.T) {
+	cfg, server, _ := fixture(t)
+	for _, host := range []string{"workload-smtp", "workload-smtp.mailu.svc.cluster.local"} {
+		s, err := load([]byte(cfg), "/forms", host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.db.Close() })
+		if s.tls.ServerName != host || s.tls.RootCAs == nil || len(s.tls.Certificates) != 0 {
+			t.Fatal("SMTP must verify the server without presenting a client certificate")
 		}
 	}
-	withoutClient := strings.Join(lines, "\n")
-	s, err := load([]byte(withoutClient), "/forms", "workload-smtp")
-	if err != nil {
-		t.Fatal(err)
+	for _, host := range []string{"smtp", "127.0.0.1", "workload-smtp:587"} {
+		checked, err := load([]byte(cfg), "/nested/mail/forms", host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer checked.db.Close()
+		if checked.tls.ServerName != "" {
+			t.Errorf("accepted invalid submission host %q", host)
+		}
+		if code := call(checked, "sendmail", "invalid-token", good, "", "192.0.2.1").Code; code != 503 {
+			t.Errorf("invalid host sendmail = %d, want 503", code)
+		}
 	}
-	t.Cleanup(func() { s.db.Close() })
-	if s.tls.ServerName != "workload-smtp" || s.tls.RootCAs == nil || len(s.tls.Certificates) != 0 {
-		t.Fatal("Cilium mode must verify the server without presenting a client certificate")
-	}
-	if _, err := load([]byte(cfg), "/forms", "workload-smtp"); err == nil {
-		t.Error("Cilium mode accepted a client certificate")
-	}
-	if _, err := load([]byte(withoutClient), "/forms", "smtp"); err == nil {
-		t.Error("Cilium mode accepted the Compose SMTP hostname")
+	t.Setenv("WORKLOAD_SUBMISSION_ENABLED", "false")
+	s := start(t, cfg, server)
+	if code := call(s, "sendmail", "invalid-token", good, "", "192.0.2.1").Code; code != 503 {
+		t.Fatalf("disabled sendmail = %d, want 503", code)
 	}
 }
 
 func TestSMTPPEMFiles(t *testing.T) {
 	for _, file := range []struct{ setting, name, label string }{
 		{"ca_file:", "smtp-ca", "CERTIFICATE"},
-		{"cert_file:", "forms-cert", "CERTIFICATE"},
-		{"key_file:", "forms-key", "PRIVATE KEY"},
 	} {
 		t.Run(file.name, func(t *testing.T) {
 			cfg, server, _ := fixture(t)
@@ -181,7 +180,7 @@ func TestSMTPPEMFiles(t *testing.T) {
 				if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 					t.Fatal(err)
 				}
-				s, err := load([]byte(cfg), "/nested/mail/forms", "smtp")
+				s, err := load([]byte(cfg), "/nested/mail/forms", "workload-smtp")
 				if s != nil || err == nil {
 					t.Fatal("accepted a partly malformed SMTP PEM file")
 				}
