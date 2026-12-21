@@ -36,12 +36,16 @@ assert web_path in sidecar["env"]
 for component in ("front", "admin", "webmail"):
     workload = objects["Deployment", "mailu-" + component]
     assert web_path in workload["spec"]["template"]["spec"]["containers"][0]["env"]
-for component in ("front", "admin", "postfix"):
+for component in ("front", "admin"):
     workload = objects["Deployment", "mailu-" + component]
     container = workload["spec"]["template"]["spec"]["containers"][0]
     assert {"name": "FORMS_ENABLED", "value": "true"} in container["env"]
 postfix = objects["Service", "mailu-postfix"]["spec"]
-smtp = objects["Service", "forms-smtp"]["spec"]
+for component in ("admin", "postfix"):
+    workload = objects["Deployment", "mailu-" + component]
+    container = workload["spec"]["template"]["spec"]["containers"][0]
+    assert {"name": "WORKLOAD_SUBMISSION_ENABLED", "value": "true"} in container["env"]
+smtp = objects["Service", "workload-smtp"]["spec"]
 assert smtp["selector"] == postfix["selector"]
 assert {p["port"] for p in postfix["ports"]} == {25, 465, 587, 10025}
 assert smtp["ports"][0]["targetPort"] == 10028

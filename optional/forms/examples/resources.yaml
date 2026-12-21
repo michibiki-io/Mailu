@@ -1,13 +1,13 @@
 apiVersion: v1
 kind: Service
-metadata: {name: forms-smtp}
+metadata: {name: workload-smtp}
 spec:
   type: ClusterIP
   selector:
     app.kubernetes.io/name: mailu
     app.kubernetes.io/instance: mailu
     app.kubernetes.io/component: postfix
-  ports: [{name: forms-smtp, port: 10028, targetPort: 10028}]
+  ports: [{name: tcp-submission, port: 10028, targetPort: 10028}]
 ---
 apiVersion: v1
 kind: Service

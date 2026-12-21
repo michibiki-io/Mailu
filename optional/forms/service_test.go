@@ -128,6 +128,33 @@ func TestExplicitMailTemplate(t *testing.T) {
 	}
 }
 
+func TestCiliumSubmissionTLS(t *testing.T) {
+	cfg, _, _ := fixture(t)
+	t.Setenv("WORKLOAD_SUBMISSION_MODE", "cilium")
+	var lines []string
+	for _, line := range strings.Split(cfg, "\n") {
+		setting := strings.TrimSpace(line)
+		if !strings.HasPrefix(setting, "cert_file:") && !strings.HasPrefix(setting, "key_file:") {
+			lines = append(lines, line)
+		}
+	}
+	withoutClient := strings.Join(lines, "\n")
+	s, err := load([]byte(withoutClient), "/forms", "workload-smtp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.db.Close() })
+	if s.tls.ServerName != "workload-smtp" || s.tls.RootCAs == nil || len(s.tls.Certificates) != 0 {
+		t.Fatal("Cilium mode must verify the server without presenting a client certificate")
+	}
+	if _, err := load([]byte(cfg), "/forms", "workload-smtp"); err == nil {
+		t.Error("Cilium mode accepted a client certificate")
+	}
+	if _, err := load([]byte(withoutClient), "/forms", "smtp"); err == nil {
+		t.Error("Cilium mode accepted the Compose SMTP hostname")
+	}
+}
+
 func TestSMTPPEMFiles(t *testing.T) {
 	for _, file := range []struct{ setting, name, label string }{
 		{"ca_file:", "smtp-ca", "CERTIFICATE"},

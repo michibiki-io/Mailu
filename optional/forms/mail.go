@@ -158,7 +158,7 @@ func (f *Form) checkSender(base string) bool {
 		return true
 	}
 	var domains []string
-	if !lookup(base+"/internal/forms/domains", &domains) || domains == nil {
+	if !lookup(base+"/internal/workload-submission/domains", &domains) || domains == nil {
 		return false
 	}
 	for i, d := range domains {

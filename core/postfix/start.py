@@ -68,9 +68,13 @@ context = dict(os.environ, DEFER_ON_TLS_ERROR=env.get('DEFER_ON_TLS_ERROR', True
 for postfix_file in glob.glob("/conf/*.cf"):
     conf.jinja(postfix_file, context, os.path.join("/etc/postfix", os.path.basename(postfix_file)))
 
-if os.environ.get("FORMS_ENABLED", "").lower() == "true":
+if os.environ.get("WORKLOAD_SUBMISSION_ENABLED", "").lower() == "true":
+    mode = os.environ.get("WORKLOAD_SUBMISSION_MODE", "mtls")
+    if mode not in ("mtls", "cilium"):
+        raise SystemExit("Invalid WORKLOAD_SUBMISSION_MODE")
+    context["WORKLOAD_SUBMISSION_MTLS"] = mode == "mtls"
     with open("/etc/postfix/master.cf", "a") as master:
-        print(conf.jinja("/conf/forms.master", context), file=master)
+        print(conf.jinja("/conf/workload-submission.master", context), file=master)
 
 if os.path.exists("/overrides/postfix.cf"):
     for line in open("/overrides/postfix.cf").read().strip().split("\n"):

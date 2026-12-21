@@ -56,7 +56,7 @@ func TestSenderGate(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case "/internal/forms/domains":
+		case "/internal/workload-submission/domains":
 			fmt.Fprint(w, `["EXAMPLE.com"]`)
 		case "/internal/forms/mailbox":
 			fmt.Fprint(w, r.URL.Query().Get("address") == "bounce@example.com")

@@ -3,17 +3,21 @@ services:
   admin:
     environment:
       FORMS_ENABLED: "true"
+      WORKLOAD_SUBMISSION_ENABLED: "true"
       API: "true"
       API_TOKEN: fixture-only
   smtp:
     environment:
-      FORMS_ENABLED: "true"
+      WORKLOAD_SUBMISSION_ENABLED: "true"
     volumes:
       - ${MAILU_FORWARD_TLS_DIR}/server:/forms:ro
       - ${MAILU_FORWARD_TLS_DIR}/postfix.cf:/overrides/postfix.cf:ro
   antispam:
     volumes:
       - ../../optional/forms/examples/rspamd-logging.inc:/etc/rspamd/override.d/logging.inc:ro
+  relay:
+    environment:
+      FORMS_SUBMISSION_TEST: "true"
   webfront:
     image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
     env_file: ../images/mailu.env

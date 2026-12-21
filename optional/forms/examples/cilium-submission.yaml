@@ -1,0 +1,45 @@
+# Example for a Mailu release named mailu in namespace mailu.
+# Set the chart front Deployment's serviceAccountName to mailu-front.
+# Adapt the authorized namespace/service account pairs before applying.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: workload-submission, namespace: mailu}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: mailu
+      app.kubernetes.io/instance: mailu
+      app.kubernetes.io/component: postfix
+  enableDefaultDeny: {ingress: false}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mailu
+            io.cilium.k8s.policy.serviceaccount: mailu-front
+        - matchLabels:
+            io.kubernetes.pod.namespace: zitadel
+            io.cilium.k8s.policy.serviceaccount: zitadel
+      toPorts: &submission
+        - ports: [{port: "10028", protocol: TCP}]
+  # Deny takes priority over the chart's allow-internal policy.
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [mailu, zitadel]
+        - matchLabels:
+            io.kubernetes.pod.namespace: mailu
+          matchExpressions:
+            - key: io.cilium.k8s.policy.serviceaccount
+              operator: NotIn
+              values: [mailu-front]
+        - matchLabels:
+            io.kubernetes.pod.namespace: zitadel
+          matchExpressions:
+            - key: io.cilium.k8s.policy.serviceaccount
+              operator: NotIn
+              values: [zitadel]
+      toPorts: *submission
+    - fromEntities: [host, remote-node, world, unmanaged, health, ingress, init]
+      toPorts: *submission

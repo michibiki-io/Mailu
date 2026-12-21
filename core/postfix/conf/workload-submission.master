@@ -1,0 +1,33 @@
+10028 inet n - n - - smtpd
+  -o smtpd_tls_security_level=encrypt
+  -o smtpd_tls_wrappermode=no
+  -o smtpd_tls_chain_files=
+  -o smtpd_tls_req_ccert={{ 'yes' if WORKLOAD_SUBMISSION_MTLS else 'no' }}
+  -o smtpd_tls_ask_ccert={{ 'yes' if WORKLOAD_SUBMISSION_MTLS else 'no' }}
+  -o smtpd_tls_CAfile={{ '/forms/client-ca.pem' if WORKLOAD_SUBMISSION_MTLS else '' }}
+  -o smtpd_tls_CApath=
+  -o smtpd_tls_cert_file=/forms/server.pem
+  -o smtpd_tls_key_file=/forms/server.key
+  -o smtpd_sasl_auth_enable=no
+  -o smtpd_authorized_xclient_hosts=
+  -o smtpd_authorized_xforward_hosts=
+  -o mynetworks={{ SUBNET }}{% if SUBNET6 %},{{ "[{}]/{}".format(*SUBNET6.translate({91: None, 93: None}).split("/")) }}{% endif %}
+  -o smtpd_client_restrictions=permit_mynetworks,reject
+  -o smtpd_helo_restrictions=
+  -o smtpd_sender_restrictions=
+  -o smtpd_relay_restrictions=permit_mynetworks,reject
+  -o smtpd_recipient_restrictions=check_recipient_access,pcre:/etc/postfix/mailbox_forward_access.cf
+  -o smtpd_data_restrictions=reject_unauth_pipelining
+  -o smtpd_end_of_data_restrictions=
+  -o local_header_rewrite_clients=
+  -o remote_header_rewrite_domain=
+  -o smtpd_milters=unix:private/submission-sender,inet:{{ ANTISPAM_ADDRESS }}:11332
+  -o milter_default_action=tempfail
+  -o cleanup_service_name=submission-clean
+submission-clean unix n - n - 0 cleanup
+  -o always_add_missing_headers=no
+  -o canonical_classes=envelope_recipient,header_recipient
+  -o sender_canonical_maps=
+  -o masquerade_domains=
+submission-sender unix - n n - - spawn
+  user=mailu argv=/app/venv/bin/python /submission_milter.py {{ ADMIN_ADDRESS }}

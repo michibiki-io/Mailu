@@ -138,22 +138,34 @@ mailbox at startup. Temporary failures retry every five seconds. Until
 confirmed only the affected sendmail is unavailable. Definitive results
 are cached. Restart Forms after domain or bounce mailbox changes.
 
-Postfix 10028 requires STARTTLS and a certificate issued by a client CA
-exclusive to Forms. Each original recipient must pass the internal Admin
-check. No AUTH or XCLIENT is available. Rspamd still scans the message.
-The listener suppresses address mappings and automatic BCC and delivers
-directly via LMTP to the checked inboxes, including forwarding mailboxes
-configured to discard the local copy, in either FORWARD_AS_MAILBOX mode.
-Normal SMTP forwarding and post-delivery Sieve still apply on their
-respective paths. Network sharing does not prevent access to ordinary
-SMTP ports by other co-located processes.
+Internal workload submission
+----------------------------
+
+Postfix port 10028 is an opt-in private SMTP submission endpoint shared by
+Forms and other workloads. Set ``WORKLOAD_SUBMISSION_ENABLED=true`` on Admin
+and Postfix independently of ``FORMS_ENABLED``. Clients must use STARTTLS and
+verify the server name and CA. This listener offers no SMTP AUTH, XCLIENT
+or XFORWARD.
+
+The envelope sender and the single visible From address must each use an
+exact domain managed by Mailu. The local part can be chosen by the workload.
+An unavailable Admin domain lookup causes a temporary SMTP failure.
+Messages pass through Rspamd and normal Postfix delivery. Recipients can
+be internal or external, and normal aliases and forwarding apply. Forms
+uses only the recipients in its configuration.
+
+The default ``mtls`` mode works in Compose and Kubernetes. It requires a
+client certificate issued by the CA assigned to workload submission.
+Kubernetes can alternatively use ``cilium`` mode, where a Cilium policy limits
+access to explicitly named namespace and ServiceAccount pairs. Clients in
+that mode still validate the server certificate.
 
 Deployment
 ----------
 
 Issue a server certificate with a DNS SAN of ``smtp`` for Compose or
-``forms-smtp`` for Kubernetes, plus a separate client certificate with
-clientAuth usage. For Forms, use PEM certificate files containing only
+``workload-smtp`` for Kubernetes. For mutual TLS, also issue a client
+certificate with clientAuth usage. For Forms, use PEM certificate files containing only
 certificate blocks and a key file containing one matching unencrypted
 private key block. Start PEM markers at the beginning of their lines.
 Keep the CA signing keys offline. Create two directories outside the
@@ -208,6 +220,25 @@ errors leave existing front readiness independent. A missing image, mount
 failure, crash or Pod restart may remove the Pod from service. Recreate
 workloads after changes. For rollback disable Forms first, allow in-flight
 work to finish and retain Redis through the result lookup window.
+
+For Cilium, apply ``optional/forms/examples/cilium-submission.yaml`` with
+the release namespace, labels and allowed ServiceAccounts for your
+installation. Use Cilium's ``allowLocalhost=policy`` setting so a node-local
+source is subject to the policy. Assign the front Deployment its own
+ServiceAccount using a GitOps patch or Helm post-renderer. Keep the allowed
+namespace and ServiceAccount pairs in both the allow and deny rules.
+The explicit denies are scoped to TCP 10028 and take precedence over the
+chart's same-release rule. Before switching modes, verify that an allowed
+Pod can connect and that unauthorized Pods, including Pods from the same
+Mailu release, cannot reach the port via either the Service or the Postfix
+Pod IP.
+
+Set ``WORKLOAD_SUBMISSION_MODE=cilium`` on Postfix and the Forms sidecar
+only after the policy is enforced. Omit ``cert_file`` and
+``key_file`` in forms.yaml and remove the client certificate, key and
+client CA from the mounts. Keep the server certificate, key and the CA
+used by clients to verify the server. The client uses its native SMTP
+STARTTLS connection to ``workload-smtp:10028``.
 
 Both deployment overlays apply a Rspamd logging override at warning level
 without message-level details. This is shared by the installation's spam

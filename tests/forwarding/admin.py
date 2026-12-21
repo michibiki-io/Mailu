@@ -36,6 +36,8 @@ with app.app_context():
             forward_destination=["answer@outside.example", "Self@Alternate.Example"],
         ),
         models.User(domain=mail, localpart="local", password="fixture-only"),
+        models.User(domain=mail, localpart="submission", password="fixture-only"),
+        models.Alias(domain=mail, localpart="submission-alias", destination=["submission@mail.example"]),
         models.Alias(domain=mail, localpart="alias", destination=["keep@mail.example"]),
         models.Alias(domain=mail, localpart="direct", destination=["legacy@outside.example"]),
         models.Alias(domain=mail, localpart="from", destination=["local@mail.example"]),

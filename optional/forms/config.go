@@ -260,10 +260,18 @@ func load(data []byte, mount, host string) (s *Service, err error) {
 		require(strings.TrimSpace(name) != "" && strings.TrimSpace(v.ID) != "" && strings.TrimSpace(v.Audience) != "" && !ids[v.ID] && !auds[v.Audience] && !secrets[v.secret])
 		ids[v.ID], auds[v.Audience], secrets[v.secret] = true, true, true
 	}
-	cert := smtpClientCertificate(c.TLS.Cert, c.TLS.Key)
+	var certs []tls.Certificate
+	switch value(os.Getenv("WORKLOAD_SUBMISSION_MODE"), "mtls") {
+	case "mtls":
+		certs = []tls.Certificate{smtpClientCertificate(c.TLS.Cert, c.TLS.Key)}
+	case "cilium":
+		require(c.TLS.Cert == "" && c.TLS.Key == "" && host == "workload-smtp")
+	default:
+		require(false)
+	}
 	roots := smtpTrustPool(c.TLS.CA)
-	require(host == "smtp" || host == "forms-smtp")
-	s = &Service{Config: c, tls: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, ServerName: host, MinVersion: tls.VersionTLS12}, routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)}, issuer: httpClient(a.Timeout)}
+	require(host == "smtp" || host == "workload-smtp")
+	s = &Service{Config: c, tls: &tls.Config{RootCAs: roots, Certificates: certs, ServerName: host, MinVersion: tls.VersionTLS12}, routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)}, issuer: httpClient(a.Timeout)}
 	s.initRules()
 	forms := map[string]bool{}
 	for _, f := range c.Forms {

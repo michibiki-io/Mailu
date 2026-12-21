@@ -16,10 +16,11 @@ services:
     image: ghcr.io/michibiki-io/mailu-admin:${FORK_TAG:?}
     environment:
       FORMS_ENABLED: "true"
+      WORKLOAD_SUBMISSION_ENABLED: "true"
       WEB_BASE_PATH: ${WEB_BASE_PATH:-}
   smtp:
     image: ghcr.io/michibiki-io/mailu-postfix:${FORK_TAG:?}
-    environment: {FORMS_ENABLED: "true"}
+    environment: {WORKLOAD_SUBMISSION_ENABLED: "true"}
     secrets:
       - {source: server-key, target: /forms/server.key}
       - {source: server-cert, target: /forms/server.pem}

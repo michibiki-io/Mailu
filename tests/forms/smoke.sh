@@ -15,7 +15,6 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$dir"/{client,server,overrides}
 cat tests/forwarding/postfix.cf >"$dir/postfix.cf"
-echo 'always_bcc = local@mail.example' >>"$dir/postfix.cf"
 cert() {
     openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=$1" \
         -addext "subjectAltName=DNS:$1,DNS:issuer,DNS:webfront" -out "$2" -keyout "$3" 2>/dev/null
@@ -30,7 +29,7 @@ echo redis://store:6379 >"$dir/client/store"
 for op in validate sendmail; do echo test-$op >"$dir/client/$op"; done
 chmod 644 "$dir/client/forms-key"
 sed -e 's/auth.example.com/issuer:8443/' -e "s/bounces@example.com/'\"Local\"@MAIL.EXAMPLE'/" \
-    -e 's/sales@example.com/Drop@MAIL.EXAMPLE, KEEP@mail.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
+    -e 's/sales@example.com/submission-alias@mail.example, form-test@outside.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
 "${compose[@]}" up -d admin redis antispam relay smtp issuer store webfront
 "${compose[@]}" run --rm --no-deps check offline
 "${compose[@]}" up -d forms
@@ -43,7 +42,7 @@ fi
 "${compose[@]}" exec -T forms /forms metrics
 "${compose[@]}" exec -T webfront sh -ec '
     test "$(curl -ks -o /dev/null -w "%{http_code}" https://webfront/api/v1/)" = 200
-    test "$(curl -ks -o /dev/null -w "%{http_code}" https://webfront/internal/forms/domains)" = 404
+    test "$(curl -ks -o /dev/null -w "%{http_code}" https://webfront/internal/workload-submission/domains)" = 404
     test "$(curl -fsS "http://admin:8080/internal/forms/mailbox?address=local%40desk%40mail.example")" = false
     test "$(getent hosts forms-http | awk "{print \$1}")" = 172.31.98.2
     ! curl -fsS --max-time 2 http://forms:18080/forms/contact/api/v1/schema

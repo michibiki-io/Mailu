@@ -1,29 +1,51 @@
 import importlib.util
 from pathlib import Path
 import socket
+import struct
 import threading
 import unittest
 
+spec = importlib.util.spec_from_file_location(
+    "submission_milter", Path(__file__).resolve().parents[2] / "core/postfix/submission_milter.py")
+milter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(milter)
+
 
 class MilterTest(unittest.TestCase):
-    def test_filter(self):
-        spec = importlib.util.spec_from_file_location(
-            "forms_milter", Path(__file__).resolve().parents[2] / "core/postfix/forms_milter.py")
-        guard = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(guard)
-        client, left = socket.socketpair()
-        right, scanner = socket.socketpair()
-        with client, left, right, scanner:
-            scanner.settimeout(2)
+    def test_sender_domains(self):
+        self.assertEqual(milter.envelope_domain(b'<"User Name"@MAIL.example>'), "mail.example")
+        self.assertEqual(milter.header_domain("Contact <mail@例え.example>".encode()),
+                         "xn--r8jz45g.example")
+        self.assertIsNone(milter.envelope_domain(b"<>"))
+        for value in (b"group: one@mail.example;", b"one@mail.example, two@mail.example",
+                      b"one@mail.example;", b"one@[192.0.2.1]"):
+            self.assertIsNone(milter.header_domain(value), value)
+
+    def test_transactions(self):
+        domains = iter([None] + [{"mail.example"}] * 4)
+        client, peer = socket.socketpair()
+        with client, peer:
             client.settimeout(2)
-            thread = threading.Thread(target=guard.relay, args=(left, right), daemon=True)
+            thread = threading.Thread(target=milter.inspect, args=(peer, lambda: next(domains)), daemon=True)
             thread.start()
-            negotiate = b'\x00\x00\x00\x0dO' + (6).to_bytes(4, 'big')
-            client.sendall(negotiate + b'\x00\x00\x00\xff' + bytes(4))
-            self.assertEqual(scanner.recv(17), negotiate + b'\x00\x00\x00\x33' + bytes(4))
-            for command in (b'+', b'-', b'2', b'e', b'c'):
-                scanner.sendall(bytes(3) + b'\x01' + command)
-            self.assertEqual(client.recv(5), bytes(3) + b'\x01c')
+
+            def send(frame):
+                client.sendall(len(frame).to_bytes(4, "big") + frame)
+                size = int.from_bytes(milter.read_exact(client, 4), "big")
+                return milter.read_exact(client, size)
+
+            self.assertEqual(send(b"O" + struct.pack("!III", 6, 0xff, 0xff)),
+                             b"O" + struct.pack("!III", 6, 0, 0x10))
+            self.assertEqual(send(b"M<one@mail.example>\0"), b"t")
+            self.assertEqual(send(b"M<one@external.example>\0"), b"r")
+            self.assertEqual(send(b"M<one@mail.example>\0"), b"c")
+            self.assertEqual(send(b"LFrom\0one@mail.example\0"), b"c")
+            self.assertEqual(send(b"LfRoM\0one@mail.example\0"), b"r")
+            self.assertEqual(send(b"M<one@mail.example>\0"), b"c")
+            self.assertEqual(send(b"N"), b"r")
+            self.assertEqual(send(b"M<one@mail.example>\0"), b"c")
+            self.assertEqual(send(b"LFrom\0one@mail.example\0"), b"c")
+            self.assertEqual(send(b"N"), b"c")
             client.shutdown(socket.SHUT_WR)
             thread.join(2)
             self.assertFalse(thread.is_alive())
