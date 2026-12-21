@@ -32,6 +32,8 @@ jobs:
         run: |
           python3 -m unittest discover -s tests/forms -v
           bash tests/forms/unit.sh
+      - name: Validate the published Forms Compose overlays
+        run: python3 tests/forms/render.py --compose-examples
       - name: Check GitHub Actions workflows
         env:
           ACTIONLINT_VERSION: '1.7.12'

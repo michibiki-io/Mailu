@@ -1,4 +1,4 @@
-# Apply the external admission policy and verify it before installing this file.
+# Apply with the external admission policy, then verify the closed listener before granting permission.
 apiVersion: v1
 kind: Service
 metadata: {name: workload-smtp, namespace: mailu}

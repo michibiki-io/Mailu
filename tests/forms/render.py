@@ -1,24 +1,90 @@
 """Validate fixture overlays locally without contacting any cluster."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-import yaml
+from submission_render import cli, compose_check, kube_check, workload_specs
 
-from submission_render import cli, compose_check, kube_check
+examples = Path("optional/forms/examples")
+base = "/services/mail"
 
+
+def rejected(check, fixture, *args, **kwargs):
+    try:
+        check(fixture, *args, **kwargs)
+    except ValueError:
+        return
+    raise AssertionError("invalid Submission configuration passed preflight")
+
+
+def compose_examples():
+    with TemporaryDirectory() as directory:
+        env_file = Path(directory) / "mailu.env"
+        env_file.write_text(f"DOMAIN=example.com\nWEB_BASE_PATH={base}\nWORKLOAD_SUBMISSION_MODE=direct\n")
+        compose_file = Path(directory) / "compose.yaml"
+        compose_file.write_text(json.dumps({"services": {
+            name: {"image": "fixture:" + name, "env_file": [str(env_file)]}
+            for name in ("front", "admin", "webmail", "antispam", "smtp")
+        }}))
+        environment = dict(os.environ, FORMS_DIR=str(examples.resolve()), FORK_TAG="fixture", FORMS_ENABLED="true")
+        environment.pop("WEB_BASE_PATH", None)
+        command = ["docker", "compose", "--env-file", env_file, "--profile", "forms", "-f", compose_file, "-f", examples / "compose.yaml"]
+        config_args = ["config", "--format", "json"]
+        without_webmail = json.loads(subprocess.check_output(command + config_args, env=environment))["services"]
+        assert without_webmail["webmail"]["image"] == "fixture:webmail"
+        command.extend(["-f", examples / "compose-webmail.yaml", *config_args])
+        compose = json.loads(subprocess.check_output(command, env=environment))
+        overridden = json.loads(subprocess.check_output(
+            command, env=dict(environment, WEB_BASE_PATH="/alternate")))["services"]
+        assert all(overridden[name]["environment"]["WEB_BASE_PATH"] == "/alternate"
+                   for name in ("front", "forms", "admin", "webmail"))
+    services = compose["services"]
+    assert {name for name, svc in services.items() if "forms_http" in svc["networks"]} == {"front", "forms"}
+    forms = services["forms"]
+    compose_check(compose)
+    assert all(services[name]["environment"]["WEB_BASE_PATH"] == base for name in ("front", "forms", "admin", "webmail"))
+    assert forms["networks"]["forms_http"]["ipv4_address"] == forms["environment"]["FORMS_BIND"]
+    assert all("ports" not in services[name] for name in ("smtp", "forms"))
+    assert "depends_on" not in services["front"]
+    assert {"source": "forms-rspamd-logging", "target": "/etc/rspamd/override.d/logging.inc"} in services["antispam"]["configs"]
+
+    with TemporaryDirectory() as directory:
+        compose_file = Path(directory) / "compose.yaml"
+        compose_file.write_text("services:\n  antispam:\n    image: fixture:antispam\n")
+        command = ["docker", "compose", "-f", compose_file, "-f", examples / "compose.yaml",
+                   "-f", examples / "compose.tunnel.yaml"]
+        with_forms = json.loads(subprocess.check_output(
+            command + ["--profile", "forms", *config_args], env=dict(environment, DOMAIN="example.com", WORKLOAD_SUBMISSION_MODE="tunnel")))
+        compose_check(with_forms)
+        for service in ("postfix-tunnel", "forms-tunnel"):
+            config = with_forms["services"][service]["configs"][0]
+            target = config["target"]
+            config["target"] = target + '"'
+            rejected(compose_check, with_forms)
+            config["target"] = target
+        without_forms = json.loads(subprocess.check_output(
+            command + config_args, env=dict(environment, DOMAIN="example.com", FORMS_ENABLED="false", WORKLOAD_SUBMISSION_MODE="tunnel")))
+        compose_check(without_forms)
+        with_forms["services"]["smtp"]["environment"]["WORKLOAD_SUBMISSION_MODE"] = "direct"
+        rejected(compose_check, with_forms)
+
+
+if sys.argv[1] == "--compose-examples":
+    compose_examples()
+    sys.exit()
 if sys.argv[1].startswith("--"):
     cli()
     sys.exit()
 
-examples = Path("optional/forms/examples")
+import yaml
+
 chart = sys.argv[1]
 version = subprocess.check_output(["helm", "show", "chart", chart])
 assert yaml.safe_load(version)["version"] == "2.8.0"
-base = "/services/mail"
 with TemporaryDirectory() as directory:
     values = Path(directory) / "values.yaml"
     values.write_text((examples / "helm.yaml").read_text().replace('value: ""', f'value: {base}', 1))
@@ -60,42 +126,6 @@ assert any(m["mountPath"] == "/etc/rspamd/override.d/logging.inc" and m["readOnl
 assert objects["NetworkPolicy", "mailu-allow-internal"]
 ingress = objects["NetworkPolicy", "forms-store"]["spec"]["ingress"][0]
 assert ingress["from"][0]["podSelector"]["matchLabels"] == front["selector"]["matchLabels"]
-with TemporaryDirectory() as directory:
-    env_file = Path(directory) / "mailu.env"
-    env_file.write_text(f"DOMAIN=example.com\nWEB_BASE_PATH={base}\nWORKLOAD_SUBMISSION_MODE=direct\n")
-    compose_file = Path(directory) / "compose.yaml"
-    compose_file.write_text(yaml.safe_dump({"services": {
-        name: {"image": "fixture:" + name, "env_file": [str(env_file)]}
-        for name in ("front", "admin", "webmail", "antispam", "smtp")
-    }}))
-    environment = dict(os.environ, FORMS_DIR=str(examples.resolve()), FORK_TAG="fixture", FORMS_ENABLED="true")
-    environment.pop("WEB_BASE_PATH", None)
-    command = ["docker", "compose", "--env-file", env_file, "--profile", "forms", "-f", compose_file, "-f", examples / "compose.yaml"]
-    without_webmail = yaml.safe_load(subprocess.check_output(command + ["config"], env=environment))["services"]
-    assert without_webmail["webmail"]["image"] == "fixture:webmail"
-    command.extend(["-f", examples / "compose-webmail.yaml", "config"])
-    compose = subprocess.check_output(command, env=environment)
-    overridden = yaml.safe_load(subprocess.check_output(
-        command, env=dict(environment, WEB_BASE_PATH="/alternate")))["services"]
-    assert all(overridden[name]["environment"]["WEB_BASE_PATH"] == "/alternate"
-               for name in ("front", "forms", "admin", "webmail"))
-services = yaml.safe_load(compose)["services"]
-assert {name for name, svc in services.items() if "forms_http" in svc["networks"]} == {"front", "forms"}
-forms = services["forms"]
-compose_check(yaml.safe_load(compose))
-assert all(services[name]["environment"]["WEB_BASE_PATH"] == base for name in ("front", "forms", "admin", "webmail"))
-assert forms["networks"]["forms_http"]["ipv4_address"] == forms["environment"]["FORMS_BIND"]
-assert all("ports" not in services[name] for name in ("smtp", "forms"))
-assert "depends_on" not in services["front"]
-assert {"source": "forms-rspamd-logging", "target": "/etc/rspamd/override.d/logging.inc"} in services["antispam"]["configs"]
-
-
-def rejected(check, fixture, *args, **kwargs):
-    try:
-        check(fixture, *args, **kwargs)
-    except ValueError:
-        return
-    raise AssertionError("invalid Submission configuration passed preflight")
 
 
 def helm_fixture(mode, *files):
@@ -122,6 +152,11 @@ for stage, is_closed in ((closed, True), (opened, False)):
     without_policy = [obj for obj in stage if obj["kind"] != "CiliumNetworkPolicy"]
     rejected(kube_check, without_policy, "cilium", direct_closed=is_closed)
     kube_check(without_policy, "external", direct_closed=is_closed)
+    front_pod = next(pod for obj, _, pod in workload_specs(stage) if obj["name"] == "mailu-front")
+    front_pod["hostNetwork"] = True
+    rejected(kube_check, stage, "cilium", direct_closed=is_closed)
+    rejected(kube_check, without_policy, "external", direct_closed=is_closed)
+    del front_pod["hostNetwork"]
 rejected(kube_check, closed, "cilium")
 rejected(kube_check, opened, "cilium", direct_closed=True)
 tunnel = helm_fixture("tunnel", "tunnel.yaml")
@@ -133,22 +168,4 @@ for component in ("front", "postfix"):
     rejected(kube_check, tunnel)
     del pod["hostNetwork"]
 
-with TemporaryDirectory() as directory:
-    compose_file = Path(directory) / "compose.yaml"
-    compose_file.write_text("services:\n  antispam:\n    image: fixture:antispam\n")
-    command = ["docker", "compose", "-f", compose_file, "-f", examples / "compose.yaml",
-               "-f", examples / "compose.tunnel.yaml"]
-    with_forms = yaml.safe_load(subprocess.check_output(
-        command + ["--profile", "forms", "config"], env=dict(environment, DOMAIN="example.com", WORKLOAD_SUBMISSION_MODE="tunnel")))
-    compose_check(with_forms)
-    for service in ("postfix-tunnel", "forms-tunnel"):
-        config = with_forms["services"][service]["configs"][0]
-        target = config["target"]
-        config["target"] = target + '"'
-        rejected(compose_check, with_forms)
-        config["target"] = target
-    without_forms = yaml.safe_load(subprocess.check_output(
-        command + ["config"], env=dict(environment, DOMAIN="example.com", FORMS_ENABLED="false", WORKLOAD_SUBMISSION_MODE="tunnel")))
-    compose_check(without_forms)
-    with_forms["services"]["smtp"]["environment"]["WORKLOAD_SUBMISSION_MODE"] = "direct"
-    rejected(compose_check, with_forms)
+compose_examples()

@@ -39,6 +39,7 @@ class MilterTest(unittest.TestCase):
             self.assertEqual(send(b"M<one@mail.example>\0"), b"t")
             self.assertEqual(send(b"M<one@external.example>\0"), b"r")
             self.assertEqual(send(b"M<one@mail.example>\0"), b"c")
+            self.assertEqual(send(b"T"), b"c")
             self.assertEqual(send(b"LFrom\0one@mail.example\0"), b"c")
             self.assertEqual(send(b"LfRoM\0one@mail.example\0"), b"r")
             self.assertEqual(send(b"M<one@mail.example>\0"), b"c")

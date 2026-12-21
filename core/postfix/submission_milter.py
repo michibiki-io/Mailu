@@ -115,7 +115,7 @@ def inspect(peer, lookup):
 if __name__ == "__main__":
     try:
         with socket.socket(fileno=0) as conn:
-            conn.settimeout(60)
+            # Postfix owns the SMTP session and closes this stream when it ends.
             inspect(conn, lambda: managed_domains(sys.argv[1]))
     except OSError:
         sys.exit(1)

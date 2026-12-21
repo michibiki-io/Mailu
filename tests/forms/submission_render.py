@@ -5,9 +5,6 @@ from collections import defaultdict
 from pathlib import Path
 import sys
 
-import yaml
-
-
 ENABLED = "WORKLOAD_SUBMISSION_ENABLED"
 MODE = "WORKLOAD_SUBMISSION_MODE"
 PERMIT = "/etc/mailu/workload-submission"
@@ -174,6 +171,7 @@ def kube_check(objects, admission=None, direct_closed=False):
         require(not tunnels, "disabled Submission has a tunnel")
         return
     require(not smtp.get("hostNetwork"), "Postfix must have a private Pod network")
+    require(not forms or not front.get("hostNetwork"), "Forms must have a private Pod network")
     mode = smtp_env.get(MODE, "tunnel")
     require(mode in {"tunnel", "direct"}, f"unknown Submission mode {mode}")
     service_name, port = ("workload-smtp-tunnel", 10465) if mode == "tunnel" else ("workload-smtp", 10028)
@@ -230,6 +228,8 @@ def kube_check(objects, admission=None, direct_closed=False):
 
 
 def cli():
+    import yaml
+
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--compose", type=Path)

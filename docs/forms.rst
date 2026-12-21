@@ -250,8 +250,8 @@ mounts and container environment. Set the same WEB_BASE_PATH in the front,
 Forms, Admin and Webmail. The overlays copy lists, so update the copied
 paths and Forms DOMAIN for your deployment. For shared Submission without
 Forms, disable Forms in front and Admin and remove the Forms container
-and Forms sender from the final front list. Host networking is unsupported
-for Postfix and all tunnel namespace owners.
+and Forms sender from the final front list. Postfix, Forms and all tunnel
+namespace owners require private Pod networks.
 
 In tunnel mode mount Secrets ``postfix-tunnel`` (receiver-cert, receiver-key,
 workload-ca) and ``forms-tunnel`` (sender-cert, sender-key, receiver-ca). The
