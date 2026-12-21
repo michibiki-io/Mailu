@@ -22,7 +22,7 @@ services:
     network_mode: service:smtp
     restart: unless-stopped
     configs:
-      - {source: stunnel-receiver, target: /etc/stunnel/stunnel.conf"}
+      - {source: stunnel-receiver, target: /etc/stunnel/stunnel.conf}
     secrets:
       - {source: receiver-cert, target: /etc/mailu/submission-tls/receiver-cert}
       - {source: receiver-key, target: /etc/mailu/submission-tls/receiver-key}
@@ -34,7 +34,7 @@ services:
     network_mode: service:forms
     restart: unless-stopped
     configs:
-      - {source: stunnel-sender, target: /etc/stunnel/stunnel.conf"}
+      - {source: stunnel-sender, target: /etc/stunnel/stunnel.conf}
     secrets:
       - {source: sender-cert, target: /etc/mailu/submission-tls/sender-cert}
       - {source: sender-key, target: /etc/mailu/submission-tls/sender-key}

@@ -141,6 +141,12 @@ with TemporaryDirectory() as directory:
     with_forms = yaml.safe_load(subprocess.check_output(
         command + ["--profile", "forms", "config"], env=dict(environment, DOMAIN="example.com", WORKLOAD_SUBMISSION_MODE="tunnel")))
     compose_check(with_forms)
+    for service in ("postfix-tunnel", "forms-tunnel"):
+        config = with_forms["services"][service]["configs"][0]
+        target = config["target"]
+        config["target"] = target + '"'
+        rejected(compose_check, with_forms)
+        config["target"] = target
     without_forms = yaml.safe_load(subprocess.check_output(
         command + ["config"], env=dict(environment, DOMAIN="example.com", FORMS_ENABLED="false", WORKLOAD_SUBMISSION_MODE="tunnel")))
     compose_check(without_forms)

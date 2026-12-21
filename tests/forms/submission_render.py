@@ -66,8 +66,12 @@ def compose_check(model):
         expected = {"postfix-tunnel": "smtp", "forms-tunnel": "forms"}
         require(name not in expected or owner == expected[name], f"{name} has the wrong namespace owner")
         require(not services[owner].get("network_mode"), f"{owner} must have a private network namespace")
-        require(service.get("configs") and len(service.get("secrets", [])) == 3,
-                f"{name} is missing its stunnel configuration or credentials")
+        command = service.get("command", [])
+        require(len(command) == 1 and any(
+            config.get("target") == command[0] and config.get("source") in model.get("configs", {})
+            for config in service.get("configs", []) if isinstance(config, dict)
+        ), f"{name} does not mount the configuration used by stunnel")
+        require(len(service.get("secrets", [])) == 3, f"{name} is missing its stunnel credentials")
     require({key.get("target") for key in smtp.get("secrets", [])}
             >= {"/submission/server.pem", "/submission/server.key"}, "Postfix server credentials absent")
 
