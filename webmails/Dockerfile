@@ -6,7 +6,7 @@ ARG SNUFFLEUPAGUS_VERSION=0.14.0
 ARG SNUFFLEUPAGUS_SHA256=080cf7e24d15a8650e271837030fca546e627c7a4c7317710c683282fdcb71c6
 
 RUN set -euxo pipefail \
-  ; apk add --no-cache autoconf build-base pcre2-dev re2c 'php84-dev>=8.4.28-r0' \
+  ; apk add --no-cache autoconf build-base pcre2-dev re2c 'php84-dev>=8.4.29-r0' \
   ; curl -fsSL "https://codeload.github.com/jvoisin/snuffleupagus/tar.gz/refs/tags/v${SNUFFLEUPAGUS_VERSION}" -o /tmp/snuffleupagus.tgz \
   ; printf '%s  %s\n' "${SNUFFLEUPAGUS_SHA256}" /tmp/snuffleupagus.tgz | sha256sum -c - \
   ; tar -xzf /tmp/snuffleupagus.tgz -C /tmp \
@@ -30,7 +30,7 @@ RUN set -euxo pipefail \
   ; apk add --no-cache \
     'nginx>=1.30.7-r0' gpg gpg-agent patch gd libsodium \
     aspell-uk aspell-ru aspell-fr aspell-de aspell-en \
-    'php84>=8.4.28-r0' 'php84-fpm>=8.4.28-r0' php84-mbstring php84-zip php84-xml php84-simplexml php84-pecl-apcu \
+    'php84>=8.4.29-r0' 'php84-fpm>=8.4.29-r0' php84-mbstring php84-zip php84-xml php84-simplexml php84-pecl-apcu \
     php84-dom php84-curl php84-exif php84-gd php84-iconv php84-intl php84-openssl php84-ctype \
     php84-pdo_sqlite php84-pdo_mysql php84-pdo_pgsql php84-pdo php84-sodium php84-tidy \
     php84-enchant enchant2-aspell php84-opcache php84-session php84-sockets php84-fileinfo php84-xmlreader php84-xmlwriter \
@@ -73,7 +73,7 @@ COPY roundcube/config/config.inc.carddav.php /var/www/roundcube/plugins/carddav/
 
 # snappymail
 
-ENV SNAPPYMAIL_VERSION=3.3.1
+ENV SNAPPYMAIL_VERSION=3.3.3
 ENV SNAPPYMAIL_URL=https://github.com/the-djmaze/snappymail/releases/download/v${SNAPPYMAIL_VERSION}/snappymail-${SNAPPYMAIL_VERSION}.tar.gz
 
 RUN set -euxo pipefail \
@@ -94,7 +94,7 @@ COPY snappymail/defaults/default.json /defaults/
 
 # set perms
 RUN set -euxo pipefail \
-  ; chmod -R a+rX /var/www/snappymail \
+  ; chmod -R a=rX /var/www/snappymail \
   ; chown -R root:root /var/www/snappymail \
   ; chown -R mailu:mailu /var/www/snappymail/data \
   ; chown -R root:root /var/www/roundcube/ \
