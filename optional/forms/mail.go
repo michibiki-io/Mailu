@@ -107,7 +107,8 @@ func (s *Service) transaction(ctx context.Context, conn net.Conn, m *Mail, msg [
 	if ok, _ := c.Extension("STARTTLS"); !ok || c.StartTLS(s.tls) != nil {
 		return rejected
 	}
-	if c.Mail(m.Envelope) != nil {
+	mailbox := (&mail.Address{Address: m.Envelope}).String()
+	if c.Mail(mailbox[1:len(mailbox)-1]) != nil {
 		return rejected
 	}
 	for _, r := range m.Recipients {

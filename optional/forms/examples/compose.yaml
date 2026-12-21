@@ -1,4 +1,6 @@
-# Compose overlay. Set FORMS_DIR to an absolute directory outside the checkout.
+# Use the existing Mailu env file with --env-file. Add compose-webmail.yaml
+# after this overlay when the instance already has a Webmail service.
+# Set FORMS_DIR to an absolute directory outside the checkout.
 services:
   front:
     image: ghcr.io/michibiki-io/mailu-nginx:${FORK_TAG:?}
@@ -12,7 +14,9 @@ services:
       forms_http: {ipv4_address: 172.31.98.3}
   admin:
     image: ghcr.io/michibiki-io/mailu-admin:${FORK_TAG:?}
-    environment: {FORMS_ENABLED: "true"}
+    environment:
+      FORMS_ENABLED: "true"
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
   smtp:
     image: ghcr.io/michibiki-io/mailu-postfix:${FORK_TAG:?}
     environment: {FORMS_ENABLED: "true"}

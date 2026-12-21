@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	_ "embed"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net/mail"
@@ -154,13 +155,13 @@ func normalizeAddress(s string) (string, bool) {
 	return local + "@" + normalized, true
 }
 
-var quotedFrom = regexp.MustCompile(`^"(?:[^"\\]|\\.)+"@([^@\s]+)$`)
+var quotedLocalPart = regexp.MustCompile(`^"(?:[^"\\]|\\.)+"@([^@\s]+)$`)
 
-func normalizeFrom(s string) (string, bool) {
+func normalizeSender(s string) (string, bool) {
 	if !strings.HasPrefix(s, `"`) {
 		return normalizeAddress(s)
 	}
-	match := quotedFrom.FindStringSubmatch(s)
+	match := quotedLocalPart.FindStringSubmatch(s)
 	if match == nil || !clean(s) {
 		return "", false
 	}
@@ -180,6 +181,23 @@ func normalizeDomain(host string) string {
 	return strings.ToLower(ascii)
 }
 func domain(s string) string { return strings.ToLower(s[strings.LastIndex(s, "@")+1:]) }
+
+var certificatePEM = regexp.MustCompile(`^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\n-----END CERTIFICATE-----(?:\r?\n|$)`)
+
+func smtpTrustPool(path string) *x509.CertPool {
+	pool := x509.NewCertPool()
+	for data := []byte(secret(path)); len(data) > 0; {
+		encoded := certificatePEM.Find(data)
+		require(len(encoded) > 0)
+		block, _ := pem.Decode(encoded)
+		require(block != nil)
+		cert, err := x509.ParseCertificate(block.Bytes)
+		require(err == nil)
+		pool.AddCert(cert)
+		data = bytes.TrimSpace(data[len(encoded):])
+	}
+	return pool
+}
 
 func load(data []byte, mount, host string) (s *Service, err error) {
 	// Validator panics on unknown tags. Treat all setup failures as unavailable.
@@ -208,8 +226,7 @@ func load(data []byte, mount, host string) (s *Service, err error) {
 	}
 	cert, e := tls.LoadX509KeyPair(c.TLS.Cert, c.TLS.Key)
 	require(e == nil)
-	roots := x509.NewCertPool()
-	require(roots.AppendCertsFromPEM([]byte(secret(c.TLS.CA))))
+	roots := smtpTrustPool(c.TLS.CA)
 	require(host == "smtp" || host == "forms-smtp")
 	s = &Service{Config: c, tls: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, ServerName: host, MinVersion: tls.VersionTLS12}, routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)}, issuer: httpClient(a.Timeout)}
 	s.initRules()
@@ -268,11 +285,11 @@ func (f *Form) initMail() {
 		m.From, _ = normalizeAddress("forms@" + os.Getenv("DOMAIN"))
 	} else {
 		var ok bool
-		m.From, ok = normalizeFrom(m.From)
+		m.From, ok = normalizeSender(m.From)
 		require(ok)
 	}
 	var ok bool
-	m.Envelope, ok = normalizeAddress(m.Envelope)
+	m.Envelope, ok = normalizeSender(m.Envelope)
 	require(ok && clean(m.Name) && clean(m.Subject) && strings.TrimSpace(m.Subject) != "" && (m.Reply == "" || f.fields[m.Reply]))
 	m.Envelope = strings.ToLower(m.Envelope)
 	m.Locale = value(m.Locale, "en")
@@ -296,7 +313,7 @@ func (f *Form) initMail() {
 	m.location, e = time.LoadLocation(value(m.Timezone, "UTC"))
 	require(e == nil)
 	m.Format = value(m.Format, "2006-01-02 15:04:05 MST")
-	if m.Template == "" || m.Template == "default_mail_template.html" {
+	if m.Template == "" {
 		m.template, e = pongo2.FromString(embedded)
 	} else {
 		m.template, e = pongo2.FromFile(m.Template)

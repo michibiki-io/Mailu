@@ -11,7 +11,8 @@ front:
   extraEnvVars:
     - {name: FORMS_ENABLED, value: "true"}
     - {name: WEB_FORMS, value: /forms}
-    - {name: WEB_BASE_PATH, value: ""}
+    # Set once here. The sidecar, Admin and Webmail use the same entry.
+    - &web-base-path {name: WEB_BASE_PATH, value: ""}
   extraVolumes:
     - name: forms-config
       configMap: {name: forms-config}
@@ -26,7 +27,7 @@ front:
         - {name: FORMS_SMTP_HOST, value: forms-smtp}
         - {name: FORMS_ADMIN_URL, value: "http://mailu-admin:8080"}
         - {name: WEB_FORMS, value: /forms}
-        - {name: WEB_BASE_PATH, value: ""}
+        - *web-base-path
         - {name: DOMAIN, value: example.com}
       volumeMounts:
         - {name: forms-config, mountPath: /config, readOnly: true}
@@ -39,6 +40,7 @@ admin:
   image: {repository: michibiki-io/mailu-admin, tag: 2024.06.80-r2}
   extraEnvVars:
     - {name: FORMS_ENABLED, value: "true"}
+    - *web-base-path
 postfix:
   image: {repository: michibiki-io/mailu-postfix, tag: 2024.06.80-r2}
   extraEnvVars:
@@ -50,6 +52,8 @@ postfix:
     - {name: forms-server, mountPath: /forms, readOnly: true}
 webmail:
   image: {repository: michibiki-io/mailu-webmail, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - *web-base-path
 rspamd:
   extraVolumes:
     - name: forms-rspamd-logging

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,7 +98,7 @@ func call(s *Service, op, token, body, key, ip string) *httptest.ResponseRecorde
 }
 func TestConfig(t *testing.T) {
 	cfg, server, _ := fixture(t)
-	addresses := strings.NewReplacer("bounces@example.com", "Bounces@EXAMPLE.COM", "sales@example.com", "Sales@EXAMPLE.COM")
+	addresses := strings.NewReplacer("bounces@example.com", `'"Bounces"@EXAMPLE.COM'`, "sales@example.com", "Sales@EXAMPLE.COM")
 	s := start(t, addresses.Replace(cfg), server)
 	for _, form := range s.Forms {
 		if form.Mail.Envelope != "bounces@example.com" || form.Mail.Recipients[0] != "sales@example.com" {
@@ -109,6 +110,48 @@ func TestConfig(t *testing.T) {
 			t.Errorf("accepted %v", pair)
 		}
 	}
+}
+
+func TestExplicitMailTemplate(t *testing.T) {
+	cfg, server, _ := fixture(t)
+	t.Chdir(t.TempDir())
+	cfg = strings.Replace(cfg, "      envelope_from:", "      template_path: default_mail_template.html\n      envelope_from:", 1)
+	if s, err := load([]byte(cfg), "/forms", "smtp"); s != nil || err == nil {
+		t.Fatal("accepted missing explicit mail template")
+	}
+	if err := os.WriteFile("default_mail_template.html", []byte("<p>Operator template {{ message }}</p>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := start(t, cfg, server)
+	message, err := s.Forms[0].render(map[string]string{"message": "<fixture>"})
+	if err != nil || !strings.Contains(string(message), "Operator template &lt;fixture&gt;") {
+		t.Fatalf("explicit template was not rendered: %v", err)
+	}
+}
+
+func TestSMTPTrustBundle(t *testing.T) {
+	cfg, server, _ := fixture(t)
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.TLS.Certificates[0].Certificate[0]})
+	malformed := []byte("-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----\n")
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	for _, line := range strings.Split(cfg, "\n") {
+		if _, ok := strings.CutPrefix(strings.TrimSpace(line), "ca_file:"); ok {
+			cfg = strings.Replace(cfg, line, "  ca_file: "+path, 1)
+			break
+		}
+	}
+	for _, bundle := range [][]byte{append(append([]byte{}, ca...), malformed...), append(append([]byte{}, malformed...), ca...)} {
+		if err := os.WriteFile(path, bundle, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := load([]byte(cfg), "/forms", "smtp"); s != nil || err == nil {
+			t.Fatal("accepted a partially malformed SMTP trust bundle")
+		}
+	}
+	if err := os.WriteFile(path, append(append([]byte{}, ca...), ca...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	start(t, cfg, server)
 }
 func TestHTTP(t *testing.T) {
 	cfg, server, calls := fixture(t)
@@ -163,6 +206,12 @@ func TestSharedState(t *testing.T) {
 	}
 	cfg, server, calls := fixture(t)
 	s := start(t, cfg, server)
+	for _, op := range []string{"validate", "sendmail"} {
+		w := call(s, op, op, good, "invalid key", "192.0.2.1")
+		if w.Code != 400 || calls.Load() != 0 {
+			t.Fatalf("%s checked the invalid key too late: status=%d, issuer calls=%d", op, w.Code, calls.Load())
+		}
+	}
 	var attempts atomic.Int32
 	deliver := func(ctx context.Context, m *Mail, b []byte) outcome {
 		if strings.Contains(string(b), "<b>hello") || !strings.Contains(string(b), "forms@example.com") {

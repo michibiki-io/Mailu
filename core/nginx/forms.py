@@ -36,6 +36,10 @@ def overlaps(mount, path):
     return mount.startswith(path) or path.startswith(mount)
 
 
+def overlaps_prefix(mount, path):
+    return mount.startswith(path) or path.startswith(mount + "/")
+
+
 def regex_prefix(pattern):
     """Return a mandatory path prefix, or None when disjointness is unknown."""
     prefix = re.match(r"^\^((?:[A-Za-z0-9_/-]|\\[^A-Za-z0-9])*)", pattern)
@@ -116,13 +120,29 @@ def configure(args):
             logging.warning("Invalid Forms mount path; leaving it unregistered")
         return
     mount = base + suffix
-    reserved = ["/internal", "/health", "/webdav", "/autodiscover", "/mail/config-v1.1.xml",
-                base + "/static", base + "/sso"]
-    for key, default in (("WEB_ADMIN", "/admin"), ("WEB_WEBMAIL", "/webmail"), ("WEB_API", "/api")):
-        path = (args.get(key) or base + default).rstrip("/")
-        if path != base:
+    reserved = ["/webdav", "/autodiscover", "/mail/config-v1.1.xml", base + "/static", base + "/sso"]
+    # Unlike Forms, these nginx prefix locations do not require a slash
+    # boundary. For example, /health also handles /healthcheck.
+    prefixes = ["/internal", "/health", "/mobileconfig"]
+    dav_enabled = args.get("WEBDAV") != "none"
+    if dav_enabled:
+        prefixes.append("/webdav")
+    for key, default, enabled in (("WEB_ADMIN", "/admin", args.get("ADMIN")),
+                                  ("WEB_WEBMAIL", "/webmail", args.get("WEBMAIL") != "none")):
+        path = args.get(key) or base + default
+        if path.rstrip("/") != base:
             reserved.append(path)
-    if mount.lower().startswith("/mobileconfig") or any(overlaps(mount, path) for path in reserved):
+            if enabled:
+                prefixes.append(path)
+    api = (args.get("WEB_API") or base + "/api").rstrip("/")
+    if api != base:
+        reserved.append(api)
+    # At the origin root the upstream API regex is unanchored.
+    api_conflict = not base and args.get("API") and api.lower() in mount.lower()
+    # The stock WebDAV discovery regex uses a wildcard before "well-known".
+    dav_conflict = dav_enabled and re.match(r"^/.well-known(?:$|/(?:carddav|caldav))", mount)
+    if (api_conflict or dav_conflict or any(overlaps(mount, path) for path in reserved)
+            or any(overlaps_prefix(mount.lower(), path.lower()) for path in prefixes)):
         if active:
             logging.warning("Forms mount overlaps a reserved Mailu location; leaving it unregistered")
         return
@@ -143,7 +163,7 @@ def render_nginx(args, destination):
     template = "/conf/nginx.conf"
     overrides = glob.glob("/overrides/*.conf")
     directory = os.path.dirname(destination)
-    if args["FORMS_LOCATION"] and overrides:
+    if (args["FORMS_LOCATION"] or args["FORMS_HTTP_FALLBACK"]) and overrides:
         mount = args["FORMS_MOUNT"].lower()
         for path, kind in override_locations(overrides, directory):
             if path is None:
@@ -155,7 +175,7 @@ def render_nginx(args, destination):
             if kind == "exact":
                 conflict = path == mount or path.startswith(mount + "/")
             else:
-                conflict = mount.startswith(path) or path.startswith(mount + "/")
+                conflict = overlaps_prefix(mount, path)
             if conflict:
                 logging.warning("Existing nginx location overlaps the Forms mount; leaving it unregistered")
                 unregister(args)

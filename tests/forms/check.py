@@ -15,6 +15,18 @@ origin = "https://www.example.com"
 path = (sys.argv[2] if len(sys.argv) > 2 else "") + "/forms/contact/api/v1/"
 mode = sys.argv[1]
 
+if mode == "standard_prefix":
+    for _ in range(30):
+        try:
+            front = http.client.HTTPConnection("webfront", timeout=5)
+            front.request("GET", "/healthcheck")
+            response = front.getresponse()
+            assert response.status == 204, response.status
+            sys.exit()
+        except OSError:
+            time.sleep(1)
+    raise AssertionError("front failed")
+
 
 def request(op="schema", method="GET", https=True, payload=None, **headers):
     if mode in ("external", "disabled", "existing_location", "existing_prefix", "existing_regex"):
@@ -81,6 +93,7 @@ for method in ("GET", "OPTIONS", "POST"):
     response = request(method=method, https=False, **{"X-Forwarded-Proto": "https"})
     assert response.status == 403 and not response.getheader("Access-Control-Allow-Origin")
 assert request("validate", "POST", Authorization="Bearer validate").status == 200
+assert request("validate", "POST", Authorization="Bearer validate", **{"Idempotency-Key": "invalid key"}).status == 400
 oversized = request("validate", "POST", payload=" " * 65537)
 assert oversized.status == 413 and oversized.getheader("Access-Control-Allow-Origin") == origin
 chunked = request("validate", "POST", payload=iter((b" " * 40000, b" " * 25537)))

@@ -24,6 +24,7 @@ services:
       WEBROOT_REDIRECT: ${FORMS_TEST_ROOT_REDIRECT:-none}
       API: "true"
       WEB_API: /api
+      WEB_FORMS: ${WEB_FORMS:-/forms}
       TLS_FLAVOR: ${FLAVOR:-cert}
       REAL_IP_HEADER: X-Real-IP
       REAL_IP_FROM: ${TRUSTED:-172.30.247.239}

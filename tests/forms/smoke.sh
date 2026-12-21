@@ -29,7 +29,7 @@ cp "$dir/cert.pem" "$dir/client/smtp-ca"
 echo redis://store:6379 >"$dir/client/store"
 for op in validate sendmail; do echo test-$op >"$dir/client/$op"; done
 chmod 644 "$dir/client/forms-key"
-sed -e 's/auth.example.com/issuer:8443/' -e 's/bounces@example.com/Local@MAIL.EXAMPLE/' \
+sed -e 's/auth.example.com/issuer:8443/' -e "s/bounces@example.com/'\"Local\"@MAIL.EXAMPLE'/" \
     -e 's/sales@example.com/Drop@MAIL.EXAMPLE, KEEP@mail.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
 "${compose[@]}" up -d admin redis antispam relay smtp issuer store webfront
 "${compose[@]}" run --rm --no-deps check offline
@@ -44,6 +44,7 @@ fi
 "${compose[@]}" exec -T webfront sh -ec '
     test "$(curl -ks -o /dev/null -w "%{http_code}" https://webfront/api/v1/)" = 200
     test "$(curl -ks -o /dev/null -w "%{http_code}" https://webfront/internal/forms/domains)" = 404
+    test "$(curl -fsS "http://admin:8080/internal/forms/mailbox?address=local%40desk%40mail.example")" = false
     test "$(getent hosts forms-http | awk "{print \$1}")" = 172.31.98.2
     ! curl -fsS --max-time 2 http://forms:18080/forms/contact/api/v1/schema
 '
@@ -52,6 +53,9 @@ TRUSTED=172.30.247.240 "${compose[@]}" up -d --no-deps webfront
 printf '%s\n' 'location = /forms/contact/api/v1/schema { return 204; }' > "$dir/overrides/forms.conf"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check direct_conflict
+FORMS_TEST_FRONT_ENABLED=false "${compose[@]}" up -d --no-deps webfront
+"${compose[@]}" run --rm --no-deps check direct_conflict
+FORMS_TEST_FRONT_ENABLED=true "${compose[@]}" up -d --no-deps webfront
 rm "$dir/overrides/forms.conf"
 export FLAVOR=notls TRUSTED=172.30.247.240
 for WEB_BASE_PATH in /mailu /nested/mail; do
@@ -63,6 +67,7 @@ export FORMS_TEST_ROOT_REDIRECT=/fallback
 printf 'location %s/forms/ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
 "${compose[@]}" up -d --no-deps webfront
 "${compose[@]}" run --rm --no-deps check existing_location "$WEB_BASE_PATH"
+
 warnings_before=$("${compose[@]}" logs --no-color webfront | grep -Fc 'Existing nginx location overlaps the Forms mount')
 printf '%s\n' 'include /overrides/long-prefix.inc;' > "$dir/overrides/forms.conf"
 printf 'location %s/forms/contact/api/v1/validate { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/long-prefix.inc"
@@ -91,3 +96,9 @@ export FORMS_TEST_FRONT_ENABLED=false FORMS_TEST_ROOT_REDIRECT=/fallback
 printf 'location %s/forms/ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check existing_location "$WEB_BASE_PATH"
+
+# Standard nginx prefix locations must retain requests when Forms overlaps.
+unlink "$dir/overrides/forms.conf"
+WEB_BASE_PATH= WEB_FORMS=/healthcheck FORMS_TEST_FRONT_ENABLED=true "${compose[@]}" up -d --no-deps webfront
+"${compose[@]}" run --rm --no-deps check standard_prefix
+"${compose[@]}" logs --no-color webfront | grep -F 'Forms mount overlaps a reserved Mailu location' >/dev/null

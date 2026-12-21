@@ -86,8 +86,9 @@ should retain the key for the whole attempt and avoid automatic retries.
 Field order, labels, defaults, options, rules, codes and messages are
 public. Use a named validator tag such as ``jp_phone``, ``oneof=a b`` or
 ``max=4000``, or a Go regular expression in ``pattern`` instead of tag.
-Use string values even for number controls. Use ``mail.template_path`` to
-mount a trusted Pongo2 template in place of the embedded HTML. It receives
+Use string values even for number controls. Set ``mail.template_path`` to the
+path of a trusted Pongo2 template mounted inside the Forms container. Omit
+the setting to use the embedded HTML. The template receives
 ordered ``fields`` (Name, Label, Value), individual field values,
 ``contact_name``, ``homepage_url``, ``submitted_at``, ``mail_locale``,
 ``mail_title`` and ``submitted_at_label``. Keep autoescaping on and use
@@ -162,20 +163,28 @@ CA signing keys offline. Create two directories outside the repository.
   Ensure UID 65532 can read the mounted client files. Restrict host access.
 
 For Compose place forms.yaml and the example rspamd-logging.inc beside
-the two directories. Set FORMS_DIR
-to that absolute directory, export DOMAIN, FORK_TAG and shared web paths,
-then merge with the existing instance. Check that the example subnet is
+the two directories. Export FORMS_DIR with that absolute directory and
+FORK_TAG with the selected release. Set DOMAIN and WEB_BASE_PATH in the
+Mailu environment file and pass it to Compose with ``--env-file``. Compose
+uses one interpolated WEB_BASE_PATH for all four services. Shell variables
+take precedence over the file. If the base instance runs Webmail, append
+``-f optional/forms/examples/compose-webmail.yaml`` after the Forms overlay
+and before the subcommand in both commands below.
+Check that the example subnet is
 unused and the Mailu network is named default in Compose. Keep one Forms
 instance. Only front and Forms join forms_http. The fixed front address
 leaves the Forms IP free during late startup. No port is published::
 
-    docker compose -f docker-compose.yml -f optional/forms/examples/compose.yaml config
-    docker compose -f docker-compose.yml -f optional/forms/examples/compose.yaml up -d
+    docker compose --env-file mailu.env -f docker-compose.yml -f optional/forms/examples/compose.yaml config
+    docker compose --env-file mailu.env -f docker-compose.yml -f optional/forms/examples/compose.yaml up -d
 
 For official chart 2.8.0 use release name mailu and the actual Pod CIDR for
 subnet. Adapt the Admin service name and selectors if the release name
-changes. Merge existing extraEnvVars and volumes explicitly since Helm
-replaces lists. With the intended namespace and context selected::
+changes. Set the Forms sidecar's DOMAIN to the instance domain and edit the
+shared WEB_BASE_PATH value under front.extraEnvVars. The YAML anchor in the
+example applies that value to front, Forms, Admin and enabled Webmail.
+Merge existing extraEnvVars and volumes explicitly since Helm replaces
+lists. With the intended namespace and context selected::
 
     kubectl create configmap forms-config --from-file="$FORMS_DIR/forms.yaml"
     kubectl create secret generic forms-client --from-file="$FORMS_DIR/client"

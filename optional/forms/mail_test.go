@@ -30,12 +30,12 @@ func TestNormalizeAddress(t *testing.T) {
 
 func TestQuotedDisplayFrom(t *testing.T) {
 	const address = `"Forms @ desk"@EXAMPLE.COM`
-	normalized, ok := normalizeFrom(address)
+	normalized, ok := normalizeSender(address)
 	if !ok || normalized != "Forms @ desk@example.com" {
 		t.Fatalf("quoted From = %q, %v", normalized, ok)
 	}
 	for _, input := range []string{`"Person" <forms@example.com>`, `"desk"@example.com (comment)`, `"desk"@example.com, another@example.com`} {
-		if _, ok := normalizeFrom(input); ok {
+		if _, ok := normalizeSender(input); ok {
 			t.Errorf("accepted non-bare From %q", input)
 		}
 	}

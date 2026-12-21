@@ -138,7 +138,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) result {
 		return status(401)
 	}
 	key := ""
-	if send && len(r.Header.Values("Idempotency-Key")) > 0 {
+	if len(r.Header.Values("Idempotency-Key")) > 0 {
 		key = one(r.Header, "Idempotency-Key")
 		if !keyRE.MatchString(key) {
 			return status(400)
