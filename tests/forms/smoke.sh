@@ -58,12 +58,15 @@ done
 printf 'location %s/forms/ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check existing_location "$WEB_BASE_PATH"
+warnings_before=$("${compose[@]}" logs --no-color webfront | grep -Fc 'Existing nginx location overlaps the Forms mount')
 printf '%s\n' 'include /overrides/long-prefix.inc;' > "$dir/overrides/forms.conf"
 printf 'location %s/forms/contact/api/v1/validate { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/long-prefix.inc"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check existing_prefix "$WEB_BASE_PATH"
-"${compose[@]}" logs --no-color webfront | grep -F 'Existing nginx location overlaps the Forms mount' >/dev/null
-printf 'location ~ ^%s/forms/contact/api/v1/schema$ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
+warnings_after=$("${compose[@]}" logs --no-color webfront | grep -Fc 'Existing nginx location overlaps the Forms mount')
+test "$warnings_after" -gt "$warnings_before"
+printf '%s\n' 'location /app { return 302 /app/#/login; }' > "$dir/overrides/forms.conf"
+printf 'location ~ ^%s/forms/contact/api/v1/schema$ { return 204; }\n' "$WEB_BASE_PATH" >> "$dir/overrides/forms.conf"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check existing_regex "$WEB_BASE_PATH"
 printf 'location ~ ^(%s)/forms/contact/api/v1/schema$ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
@@ -71,6 +74,7 @@ printf 'location ~ ^(%s)/forms/contact/api/v1/schema$ { return 204; }\n' "$WEB_B
 "${compose[@]}" run --rm --no-deps check existing_regex "$WEB_BASE_PATH"
 "${compose[@]}" logs --no-color webfront | grep -F 'Cannot establish that an existing nginx location is disjoint' >/dev/null
 printf 'location ~ ^%s/custom/(public|private)/ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
+printf '%s\n' 'location ~ ^/\.well-known/custom/ { return 204; }' >> "$dir/overrides/forms.conf"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check external "$WEB_BASE_PATH"
 rm "$dir/overrides/forms.conf"

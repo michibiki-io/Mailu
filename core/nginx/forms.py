@@ -4,11 +4,15 @@ import glob
 import logging
 import os
 import re
-import shlex
 import subprocess
 import tempfile
 
 from socrate import conf
+
+
+nginx_token = re.compile(
+    r"""#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|(?:\\.|\$\{[A-Za-z0-9_]+\}|[^\s{};"'\\])+"""
+)
 
 
 def clear(args):
@@ -23,7 +27,7 @@ def overlaps(mount, path):
 
 def regex_prefix(pattern):
     """Return a mandatory path prefix, or None when disjointness is unknown."""
-    prefix = re.match(r"^\^(/[A-Za-z0-9_/-]*)", pattern)
+    prefix = re.match(r"^\^((?:[A-Za-z0-9_/-]|\\[^A-Za-z0-9])*)", pattern)
     if not prefix:
         return None
     depth = 0
@@ -35,10 +39,32 @@ def regex_prefix(pattern):
             depth -= 1
         elif token == "|" and depth == 0:
             return None
-    path = prefix[1]
+    literals = re.findall(r"\\.|.", prefix[1])
     if pattern[prefix.end():prefix.end() + 1] in {"?", "*", "{"}:
-        path = path[:-1]
-    return path or None
+        literals = literals[:-1]
+    path = "".join(part.removeprefix("\\") for part in literals)
+    return path if path.startswith("/") else None
+
+
+def nginx_directives(text):
+    """Separate directives without treating a URL fragment as a comment."""
+    directive = []
+    end = 0
+    for match in nginx_token.finditer(text):
+        if text[end:match.start()].strip():
+            raise ValueError("unrecognized nginx token")
+        end = match.end()
+        token = match[0]
+        if token.startswith("#"):
+            continue
+        if token in {"{", "}", ";"}:
+            if directive:
+                yield directive
+            directive = []
+        else:
+            directive.append(token[1:-1] if token[0] in "'\"" else token)
+    if directive or text[end:].strip():
+        raise ValueError("unfinished nginx directive")
 
 
 def override_locations(files, config_directory):
@@ -51,15 +77,7 @@ def override_locations(files, config_directory):
         seen.add(path)
         try:
             with open(path, encoding="utf-8") as stream:
-                lexer = shlex.shlex(stream, posix=False, punctuation_chars="{};")
-                lexer.whitespace_split = True
-                directive = []
-                for token in lexer:
-                    if not re.fullmatch(r"[{};]+", token):
-                        if len(token) >= 2 and token[0] in "'\"" and token[-1] == token[0]:
-                            token = token[1:-1]
-                        directive.append(token)
-                        continue
+                for directive in nginx_directives(stream.read()):
                     if len(directive) == 2 and directive[0] == "include":
                         pending.extend(glob.glob(os.path.join(config_directory, directive[1])))
                     elif directive and directive[0] == "location":
@@ -72,7 +90,6 @@ def override_locations(files, config_directory):
                             yield parts[-1], "exact" if parts[0] == "=" else "prefix"
                         elif not (len(parts) == 1 and parts[0].startswith("@")):
                             yield None, "unknown"
-                    directive = []
         except (OSError, UnicodeError, ValueError):
             # nginx still owns validation of the operator configuration.
             yield None, "unknown"

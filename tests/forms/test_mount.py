@@ -54,11 +54,14 @@ class MountTest(unittest.TestCase):
                 '# location /ignored {}\n'
                 'include extra.inc;\n'
                 'location = /mail {}\n'
+                'location /app { return 302 /app/#/login; }\n'
                 'location ~ "^/elsewhere/(one|two)/" {}\n'
+                'location ~ ^/\\.well-known/ {}\n'
                 'location ~ "^/other|^/forms" {}\n'
                 'location ~ ^/foo/? {}\n'
                 'location @fallback {}\n'
             )
             self.assertCountEqual(list(self.module().override_locations([root], directory)),
                                   [("/forms/contact/", "prefix"), ("/mail", "exact"),
-                                   ("/elsewhere/", "regex"), (None, "regex"), ("/foo", "regex")])
+                                   ("/app", "prefix"), ("/elsewhere/", "regex"),
+                                   ("/.well-known/", "regex"), (None, "regex"), ("/foo", "regex")])
