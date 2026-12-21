@@ -39,9 +39,12 @@ def managed_domains(host):
 
 def envelope_domain(value):
     try:
-        addr = Address(addr_spec=value.decode().removeprefix("<").removesuffix(">"))
+        mailbox = value.decode().removeprefix("<").removesuffix(">")
+        if not mailbox:
+            return None
+        addr = Address(addr_spec=mailbox)
         return normalize_domain(addr.domain)
-    except (ValueError, HeaderParseError):
+    except (ValueError, HeaderParseError, IndexError):
         return None
 
 

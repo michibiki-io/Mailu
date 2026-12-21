@@ -1,14 +1,15 @@
 Static site inquiries
 =====================
 
-Mailu Forms accepts a JSON inquiry and delivers it to existing local inboxes.
+Mailu Forms accepts a JSON inquiry and delivers it to configured recipients.
 It is off by default. Use a matching fork release for front, Admin, Postfix,
 webmail and Forms. The first four-image release at 2024.06.80-r1 does not
 contain Forms. Examples in ``optional/forms/examples/`` use an illustrative
 next tag. Substitute the published release and its upstream patch.
 
-Start with ``forms.yaml``. Create a real, enabled primary mailbox for bounces
-and each recipient. The display address defaults to ``forms@<DOMAIN>`` and
+Start with ``forms.yaml``. Create a real, enabled primary mailbox for bounces.
+Configured recipients can be local mailboxes, aliases or external addresses.
+The display address defaults to ``forms@<DOMAIN>`` and
 does not need an account. Set ``mail.from`` to override it. Both sender
 domains must be managed Domains. The optional display name and fixed subject
 allow Japanese. A configured ``reply_to_field`` supplies one validated address.
@@ -17,7 +18,8 @@ A field called ``subject`` only changes the body.
 Public interface
 ----------------
 
-Set ``FORMS_ENABLED=true`` on front, Admin, Postfix and Forms. Share
+Set ``FORMS_ENABLED=true`` on front, Admin and Forms. Enable the shared SMTP
+listener separately on Admin and Postfix as described below. Share
 ``WEB_BASE_PATH`` across Mailu web components and Forms, and ``WEB_FORMS``
 (default ``/forms``) across front and Forms. With an empty base and context
 ``/contact``, GET ``https://mail.example.com/forms/contact/api/v1/schema``.
@@ -223,15 +225,17 @@ work to finish and retain Redis through the result lookup window.
 
 For Cilium, apply ``optional/forms/examples/cilium-submission.yaml`` with
 the release namespace, labels and allowed ServiceAccounts for your
-installation. Use Cilium's ``allowLocalhost=policy`` setting so a node-local
-source is subject to the policy. Assign the front Deployment its own
+installation. Keep the Cilium agent's default ``allowLocalhost=auto``
+setting. The explicit deny on TCP 10028 includes node identities.
+Assign the front Deployment its own
 ServiceAccount using a GitOps patch or Helm post-renderer. Keep the allowed
 namespace and ServiceAccount pairs in both the allow and deny rules.
 The explicit denies are scoped to TCP 10028 and take precedence over the
 chart's same-release rule. Before switching modes, verify that an allowed
 Pod can connect and that unauthorized Pods, including Pods from the same
 Mailu release, cannot reach the port via either the Service or the Postfix
-Pod IP.
+Pod IP. Check both paths from the Postfix node as well, and verify existing
+Mailu ports and probes. The example was exercised with Cilium 1.20.6.
 
 Set ``WORKLOAD_SUBMISSION_MODE=cilium`` on Postfix and the Forms sidecar
 only after the policy is enforced. Omit ``cert_file`` and

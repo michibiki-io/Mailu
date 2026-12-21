@@ -160,16 +160,23 @@ for record in records:
     assert "&lt;b&gt;hello&lt;/b&gt;" in message.get_content()
 
 # Exercise sender checks over the actual SMTP protocol on the shared listener.
-without_cert = ssl.create_default_context(cafile="/client/smtp-ca")
-try:
-    with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:
-        smtp.ehlo()
-        assert smtp.mail("local@mail.example")[0] == 530
-        smtp.starttls(context=without_cert)
-        result = smtp.mail("local@mail.example")
-        assert result[0] >= 400, result
-except (ssl.SSLError, smtplib.SMTPServerDisconnected):
-    pass
+with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:
+    smtp.ehlo()
+    assert smtp.mail("local@mail.example")[0] == 530
+
+for cert in (None, "untrusted"):
+    context = ssl.create_default_context(cafile="/client/smtp-ca")
+    if cert is not None:
+        context.load_cert_chain("/client/untrusted-cert", "/client/untrusted-key")
+    try:
+        with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:
+            smtp.starttls(context=context)
+            result = smtp.ehlo()
+            if result[0] == 250:
+                result = smtp.mail("local@mail.example")
+            assert result[0] >= 500 and b"certificate" in result[1].lower(), result
+    except (ssl.SSLError, smtplib.SMTPServerDisconnected):
+        pass
 
 tls.load_cert_chain("/client/forms-cert", "/client/forms-key")
 with smtplib.SMTP("smtp", 10028, timeout=15) as smtp:

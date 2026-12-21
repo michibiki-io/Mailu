@@ -20,7 +20,9 @@ services:
       WEB_BASE_PATH: ${WEB_BASE_PATH:-}
   smtp:
     image: ghcr.io/michibiki-io/mailu-postfix:${FORK_TAG:?}
-    environment: {WORKLOAD_SUBMISSION_ENABLED: "true"}
+    environment:
+      WORKLOAD_SUBMISSION_ENABLED: "true"
+      WORKLOAD_SUBMISSION_MODE: mtls
     secrets:
       - {source: server-key, target: /forms/server.key}
       - {source: server-cert, target: /forms/server.pem}
@@ -38,6 +40,7 @@ services:
       DOMAIN: ${DOMAIN:?}
       FORMS_BIND: 172.31.98.2
       FORMS_SMTP_HOST: smtp
+      WORKLOAD_SUBMISSION_MODE: mtls
       FORMS_ADMIN_URL: http://admin:8080
     networks:
       default: {}

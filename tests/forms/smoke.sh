@@ -21,6 +21,7 @@ cert() {
 }
 cert smtp "$dir/cert.pem" "$dir/key.pem"
 cert forms "$dir/client/forms-cert" "$dir/client/forms-key"
+cert untrusted "$dir/client/untrusted-cert" "$dir/client/untrusted-key"
 cp "$dir/client/forms-cert" "$dir/server/client-ca.pem"
 cp "$dir/key.pem" "$dir/server/server.key"
 cp "$dir/cert.pem" "$dir/server/server.pem"

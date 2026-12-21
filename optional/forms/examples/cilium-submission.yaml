@@ -41,5 +41,5 @@ spec:
               operator: NotIn
               values: [zitadel]
       toPorts: *submission
-    - fromEntities: [host, remote-node, world, unmanaged, health, ingress, init]
+    - fromEntities: [host, remote-node, kube-apiserver, world, unmanaged, health, ingress, init]
       toPorts: *submission

@@ -58,11 +58,11 @@ ingress = objects["NetworkPolicy", "forms-store"]["spec"]["ingress"][0]
 assert ingress["from"][0]["podSelector"]["matchLabels"] == front["selector"]["matchLabels"]
 with TemporaryDirectory() as directory:
     env_file = Path(directory) / "mailu.env"
-    env_file.write_text(f"DOMAIN=example.com\nWEB_BASE_PATH={base}\n")
+    env_file.write_text(f"DOMAIN=example.com\nWEB_BASE_PATH={base}\nWORKLOAD_SUBMISSION_MODE=cilium\n")
     compose_file = Path(directory) / "compose.yaml"
     compose_file.write_text(yaml.safe_dump({"services": {
         name: {"image": "fixture:" + name, "env_file": [str(env_file)]}
-        for name in ("front", "admin", "webmail", "antispam")
+        for name in ("front", "admin", "webmail", "antispam", "smtp", "forms")
     }}))
     environment = dict(os.environ, FORMS_DIR=str(examples.resolve()), FORK_TAG="fixture")
     environment.pop("WEB_BASE_PATH", None)
@@ -78,6 +78,7 @@ with TemporaryDirectory() as directory:
 services = yaml.safe_load(compose)["services"]
 assert {name for name, svc in services.items() if "forms_http" in svc["networks"]} == {"front", "forms"}
 forms = services["forms"]
+assert all(services[name]["environment"]["WORKLOAD_SUBMISSION_MODE"] == "mtls" for name in ("smtp", "forms"))
 assert all(services[name]["environment"]["WEB_BASE_PATH"] == base for name in ("front", "forms", "admin", "webmail"))
 assert forms["networks"]["forms_http"]["ipv4_address"] == forms["environment"]["FORMS_BIND"]
 assert all("ports" not in services[name] for name in ("smtp", "forms"))
