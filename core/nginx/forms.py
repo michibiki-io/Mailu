@@ -19,6 +19,15 @@ def clear(args):
     args.update(FORMS_MAPS="", FORMS_LOCATION="", FORMS_FALLBACK="", FORMS_REDIRECT="$proxy_x_forwarded_proto")
 
 
+def fallback(args):
+    args["FORMS_FALLBACK"] = f'if ($uri ~ "^{args["FORMS_MOUNT"]}(/|$)") {{ return 404; }}'
+
+
+def unregister(args):
+    clear(args)
+    fallback(args)
+
+
 def overlaps(mount, path):
     mount = mount.lower().rstrip("/") + "/"
     path = path.lower().rstrip("/") + "/"
@@ -120,7 +129,7 @@ def configure(args):
     args["FORMS_MAPS"] = conf.jinja("/conf/forms.maps", args)
     args["FORMS_REDIRECT"] = "$forms_redirect"
     if not args["FORMS_ACTIVE"]:
-        args["FORMS_FALLBACK"] = f'if ($uri ~ "^{mount}(/|$)") {{ return 404; }}'
+        fallback(args)
         return
     args["FORMS_TARGET"] = "forms-http" if os.getenv("FORMS_HTTP_HOST") == "forms-http" else "127.0.0.1"
     args["FORMS_LOCATION"] = conf.jinja("/conf/forms.location", args)
@@ -137,7 +146,7 @@ def render_nginx(args, destination):
             if path is None:
                 logging.warning("Cannot establish that an existing nginx location is disjoint "
                                 "from the Forms mount; leaving it unregistered")
-                clear(args)
+                unregister(args)
                 break
             path = path.lower()
             if kind == "exact":
@@ -146,7 +155,7 @@ def render_nginx(args, destination):
                 conflict = mount.startswith(path) or path.startswith(mount + "/")
             if conflict:
                 logging.warning("Existing nginx location overlaps the Forms mount; leaving it unregistered")
-                clear(args)
+                unregister(args)
                 break
     if args["FORMS_LOCATION"] and overrides:
         # nginx expands operator includes itself, including nested includes.
@@ -156,7 +165,7 @@ def render_nginx(args, destination):
             command = ["nginx", "-t", "-q", "-c", candidate.name]
             if subprocess.run(command, capture_output=True).returncode:
                 baseline = args.copy()
-                clear(baseline)
+                unregister(baseline)
                 conf.jinja(template, baseline, candidate.name)
                 if subprocess.run(command, capture_output=True).returncode == 0:
                     logging.warning("Forms mount conflicts with the existing nginx configuration; leaving it unregistered")

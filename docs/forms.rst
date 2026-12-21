@@ -33,7 +33,8 @@ the mount. Front logs a warning and leaves Forms unregistered if a
 custom location's path cannot be determined, as with an unanchored
 regular expression, or if nginx rejects the
 combined configuration. The other Mailu routes keep using the existing
-configuration.
+configuration. Unclaimed Forms URLs return 404 even when Mailu has a
+web root redirect.
 
 Resolve the returned ``apiBasePath`` against the API origin. Append
 ``/validate`` or ``/sendmail`` and POST an application/json object of strings.

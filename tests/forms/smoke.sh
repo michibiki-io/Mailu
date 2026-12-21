@@ -55,8 +55,9 @@ for WEB_BASE_PATH in /mailu /nested/mail; do
     "${compose[@]}" up -d --no-deps webfront forms
     "${compose[@]}" run --rm --no-deps check external "$WEB_BASE_PATH"
 done
+export FORMS_TEST_ROOT_REDIRECT=/fallback
 printf 'location %s/forms/ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
-"${compose[@]}" restart webfront
+"${compose[@]}" up -d --no-deps webfront
 "${compose[@]}" run --rm --no-deps check existing_location "$WEB_BASE_PATH"
 warnings_before=$("${compose[@]}" logs --no-color webfront | grep -Fc 'Existing nginx location overlaps the Forms mount')
 printf '%s\n' 'include /overrides/long-prefix.inc;' > "$dir/overrides/forms.conf"
