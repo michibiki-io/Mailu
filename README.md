@@ -58,7 +58,7 @@ The set of published images depends on the fork release.
 | `2024.06.79-r6` through `2024.06.80-r1` | 4 — adds Postfix |
 | From `2024.06.80-r2` | 5 — adds Forms |
 
-When using upstream `2024.06.82` with Fetchmail STARTTLS accounts, mount the fork's [executable fetchmail.py](optional/fetchmail/fetchmail.py) at `/fetchmail.py` to retain certificate hostname verification. In Compose, bind-mount the file read-only. With Helm chart 2.8.0, create a ConfigMap with the `fetchmail.py` key, mount it through `fetchmail.extraVolumes` with mode `0555`, and use `fetchmail.extraVolumeMounts` with `subPath: fetchmail.py` and `readOnly: true`. Recreate the Fetchmail container or Pod after updating the file.
+When using upstream `2024.06.82` with Fetchmail STARTTLS accounts, mount the fork's [executable fetchmail.py](https://github.com/michibiki-io/Mailu/blob/52abfd980329958966be31e5077dafba8cca1462/optional/fetchmail/fetchmail.py) at `/fetchmail.py` to retain certificate hostname verification. This link is pinned to the revision for `2024.06.82`. In Compose, bind-mount the file read-only. With Helm chart 2.8.0, create a ConfigMap with the `fetchmail.py` key, mount it through `fetchmail.extraVolumes` with mode `0555`, and use `fetchmail.extraVolumeMounts` with `subPath: fetchmail.py` and `readOnly: true`. Recreate the Fetchmail container or Pod after updating the file.
 
 Starting with upstream Mailu 2024.06.77, Dovecot disables Sieve's `editheader` extension and the default filter no longer rewrites `Delivered-To`. If you use custom Sieve rules with `addheader` or `deleteheader`, update those rules before upgrading.
 
@@ -154,7 +154,7 @@ Dovecot や Fetchmail など、ほかの Mailu イメージには対応する上
 | `2024.06.79-r6` から `2024.06.80-r1` まで | 4 種類（Postfix を追加） |
 | `2024.06.80-r2` 以降 | 5 種類（Forms を追加） |
 
-上流 `2024.06.82` で Fetchmail の STARTTLS を使う場合は、証明書のホスト名検証を維持するため、フォークの[実行可能な fetchmail.py](optional/fetchmail/fetchmail.py) を `/fetchmail.py` にマウントします。Compose では読み取り専用でバインドマウントします。Helm チャート 2.8.0 では `fetchmail.py` をキーとする ConfigMap を作り、`fetchmail.extraVolumes` でモード `0555` を指定します。`fetchmail.extraVolumeMounts` では `subPath: fetchmail.py` と `readOnly: true` を指定します。ファイルを更新した後は、Fetchmail コンテナまたは Pod を再作成します。
+上流 `2024.06.82` で Fetchmail の STARTTLS を使う場合は、証明書のホスト名検証を維持するため、フォークの[実行可能な fetchmail.py](https://github.com/michibiki-io/Mailu/blob/52abfd980329958966be31e5077dafba8cca1462/optional/fetchmail/fetchmail.py) を `/fetchmail.py` にマウントします。リンク先は `2024.06.82` に対応するリビジョンに固定しています。Compose では読み取り専用でバインドマウントします。Helm チャート 2.8.0 では `fetchmail.py` をキーとする ConfigMap を作り、`fetchmail.extraVolumes` でモード `0555` を指定します。`fetchmail.extraVolumeMounts` では `subPath: fetchmail.py` と `readOnly: true` を指定します。ファイルを更新した後は、Fetchmail コンテナまたは Pod を再作成します。
 
 上流 Mailu 2024.06.77 以降では、Dovecot の Sieve 拡張 `editheader` が無効になり、既定のフィルターは `Delivered-To` を書き換えません。カスタムルールで `addheader` や `deleteheader` を使っている場合は、更新前にルールを見直してください。
 

@@ -55,7 +55,12 @@ def mail():
         assert pop3.getwelcome() == b"+OK " + greeting, pop3.getwelcome()
     finally:
         pop3.quit()
-    print("SMTP STARTTLS delivery, IMAPS retrieval and IMAPS/POP3S greetings passed")
+    for port, prefix in ((143, b"* OK "), (110, b"+OK ")):
+        with socket.create_connection((HOST, port), timeout=10) as connection:
+            with connection.makefile("rb") as reader:
+                welcome = reader.readline().rstrip(b"\r\n")
+        assert welcome.startswith(prefix) and welcome.endswith(greeting), (port, welcome)
+    print("SMTP STARTTLS delivery, IMAPS retrieval and IMAP/POP3 greetings passed")
 
 
 def web():
