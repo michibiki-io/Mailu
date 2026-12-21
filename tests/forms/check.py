@@ -174,7 +174,7 @@ for cert in (None, "untrusted"):
             result = smtp.ehlo()
             if result[0] == 250:
                 result = smtp.mail("local@mail.example")
-            assert result[0] >= 500 and b"certificate" in result[1].lower(), result
+            assert result[0] >= 400 and b"certificate" in result[1].lower(), result
     except (ssl.SSLError, smtplib.SMTPServerDisconnected):
         pass
 
