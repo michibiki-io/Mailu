@@ -4,6 +4,7 @@ import glob
 import logging
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 
@@ -14,11 +15,77 @@ def clear(args):
     args.update(FORMS_MAPS="", FORMS_LOCATION="", FORMS_FALLBACK="", FORMS_REDIRECT="$proxy_x_forwarded_proto")
 
 
+def overlaps(mount, path):
+    mount = mount.lower().rstrip("/") + "/"
+    path = path.lower().rstrip("/") + "/"
+    return mount.startswith(path) or path.startswith(mount)
+
+
+def regex_prefix(pattern):
+    """Return a mandatory path prefix, or None when disjointness is unknown."""
+    prefix = re.match(r"^\^(/[A-Za-z0-9_/-]*)", pattern)
+    if not prefix:
+        return None
+    depth = 0
+    for match in re.finditer(r"\\.|\[(?:\\.|[^\]\\])*\]|[()|]", pattern):
+        token = match[0]
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif token == "|" and depth == 0:
+            return None
+    path = prefix[1]
+    if pattern[prefix.end():prefix.end() + 1] in {"?", "*", "{"}:
+        path = path[:-1]
+    return path or None
+
+
+def override_locations(files, config_directory):
+    """Yield existing paths, with None marking a location of unknown scope."""
+    pending, seen = list(files), set()
+    while pending:
+        path = os.path.realpath(pending.pop())
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            with open(path, encoding="utf-8") as stream:
+                lexer = shlex.shlex(stream, posix=False, punctuation_chars="{};")
+                lexer.whitespace_split = True
+                directive = []
+                for token in lexer:
+                    if not re.fullmatch(r"[{};]+", token):
+                        if len(token) >= 2 and token[0] in "'\"" and token[-1] == token[0]:
+                            token = token[1:-1]
+                        directive.append(token)
+                        continue
+                    if len(directive) == 2 and directive[0] == "include":
+                        pending.extend(glob.glob(os.path.join(config_directory, directive[1])))
+                    elif directive and directive[0] == "location":
+                        parts = directive[1:]
+                        if len(parts) == 2 and parts[0] in ("~", "~*"):
+                            yield regex_prefix(parts[1]), "regex"
+                        elif len(parts) == 1 and parts[0].startswith("~"):
+                            yield regex_prefix(parts[0].removeprefix("~").removeprefix("*")), "regex"
+                        elif len(parts) in (1, 2) and parts[-1].startswith("/"):
+                            yield parts[-1], "exact" if parts[0] == "=" else "prefix"
+                        elif not (len(parts) == 1 and parts[0].startswith("@")):
+                            yield None, "unknown"
+                    directive = []
+        except (OSError, UnicodeError, ValueError):
+            # nginx still owns validation of the operator configuration.
+            yield None, "unknown"
+
+
 def configure(args):
     clear(args)
     base = args["WEB_BASE_PATH"]
     suffix = os.environ.get("WEB_FORMS", "/forms")
+    active = os.environ.get("FORMS_ENABLED", "").lower() == "true"
     if not re.fullmatch(r"(/[a-zA-Z0-9_-]+)+", suffix):
+        if active:
+            logging.warning("Invalid Forms mount path; leaving it unregistered")
         return
     mount = base + suffix
     reserved = ["/internal", "/health", "/webdav", "/autodiscover", "/mail/config-v1.1.xml",
@@ -27,14 +94,12 @@ def configure(args):
         path = (args.get(key) or base + default).rstrip("/")
         if path != base:
             reserved.append(path)
-    if mount.lower().startswith("/mobileconfig"):
+    if mount.lower().startswith("/mobileconfig") or any(overlaps(mount, path) for path in reserved):
+        if active:
+            logging.warning("Forms mount overlaps a reserved Mailu location; leaving it unregistered")
         return
-    for path in reserved:
-        a, b = mount.lower() + "/", path.lower() + "/"
-        if a.startswith(b) or b.startswith(a):
-            return
     args["FORMS_MOUNT"] = mount
-    args["FORMS_ACTIVE"] = os.environ.get("FORMS_ENABLED", "").lower() == "true"
+    args["FORMS_ACTIVE"] = active
     args["FORMS_MAPS"] = conf.jinja("/conf/forms.maps", args)
     args["FORMS_REDIRECT"] = "$forms_redirect"
     if not args["FORMS_ACTIVE"]:
@@ -47,10 +112,29 @@ def configure(args):
 def render_nginx(args, destination):
     configure(args)
     template = "/conf/nginx.conf"
-    if args["FORMS_LOCATION"] and glob.glob("/overrides/*.conf"):
+    overrides = glob.glob("/overrides/*.conf")
+    directory = os.path.dirname(destination)
+    if args["FORMS_LOCATION"] and overrides:
+        mount = args["FORMS_MOUNT"].lower()
+        for path, kind in override_locations(overrides, directory):
+            if path is None:
+                logging.warning("Cannot establish that an existing nginx location is disjoint "
+                                "from the Forms mount; leaving it unregistered")
+                clear(args)
+                break
+            path = path.lower()
+            if kind == "exact":
+                conflict = path == mount or path.startswith(mount + "/")
+            else:
+                conflict = mount.startswith(path) or path.startswith(mount + "/")
+            if conflict:
+                logging.warning("Existing nginx location overlaps the Forms mount; leaving it unregistered")
+                clear(args)
+                break
+    if args["FORMS_LOCATION"] and overrides:
         # nginx expands operator includes itself, including nested includes.
         # Only drop the Forms mount if the same config works without it.
-        with tempfile.NamedTemporaryFile(dir=os.path.dirname(destination)) as candidate:
+        with tempfile.NamedTemporaryFile(dir=directory) as candidate:
             conf.jinja(template, args, candidate.name)
             command = ["nginx", "-t", "-q", "-c", candidate.name]
             if subprocess.run(command, capture_output=True).returncode:

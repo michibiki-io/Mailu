@@ -4,21 +4,26 @@ import importlib.util
 import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 
 class MountTest(unittest.TestCase):
-    def mount(self, suffix, base="", enabled="true", **paths):
+    def module(self):
         spec = importlib.util.spec_from_file_location(
             "forms", Path(__file__).resolve().parents[2] / "core/nginx/forms.py")
         module = importlib.util.module_from_spec(spec)
         conf = SimpleNamespace(jinja=lambda path, args: args["FORMS_MOUNT"])
-        args = dict(WEB_BASE_PATH=base, **paths)
-        with patch.dict(sys.modules, socrate=SimpleNamespace(conf=conf)), patch.dict(
-                os.environ, FORMS_ENABLED=enabled, WEB_FORMS=suffix):
+        with patch.dict(sys.modules, socrate=SimpleNamespace(conf=conf)):
             spec.loader.exec_module(module)
+        return module
+
+    def mount(self, suffix, base="", enabled="true", **paths):
+        module = self.module()
+        args = dict(WEB_BASE_PATH=base, **paths)
+        with patch.dict(os.environ, FORMS_ENABLED=enabled, WEB_FORMS=suffix):
             module.configure(args)
         return args["FORMS_LOCATION"], args["FORMS_FALLBACK"]
 
@@ -40,3 +45,20 @@ class MountTest(unittest.TestCase):
         for base in ("", "/mailu", "/services/mail"):
             self.assertEqual(self.mount("/forms", base, WEB_WEBMAIL=base + "/"), (base + "/forms", ""))
             self.assertEqual(self.mount("/apiary/support-1", base), (base + "/apiary/support-1", ""))
+
+    def test_custom_locations_and_includes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "routes.conf"
+            (Path(directory) / "extra.inc").write_text('location ^~ "/forms/contact/" {}\n')
+            root.write_text(
+                '# location /ignored {}\n'
+                'include extra.inc;\n'
+                'location = /mail {}\n'
+                'location ~ "^/elsewhere/(one|two)/" {}\n'
+                'location ~ "^/other|^/forms" {}\n'
+                'location ~ ^/foo/? {}\n'
+                'location @fallback {}\n'
+            )
+            self.assertCountEqual(list(self.module().override_locations([root], directory)),
+                                  [("/forms/contact/", "prefix"), ("/mail", "exact"),
+                                   ("/elsewhere/", "regex"), (None, "regex"), ("/foo", "regex")])

@@ -25,11 +25,13 @@ With base ``/services/mail``, prepend that base once. Use slash-separated
 nonempty ASCII alphanumeric, underscore or hyphen segments with a leading
 slash and no trailing slash. Keep the mount clear of Mailu routes. Front
 skips an invalid mount or one that overlaps a reserved Mailu route.
-When nginx rejects the configuration because of a duplicate location in
-``/overrides``, front keeps the working configuration with the Forms mount
-unregistered. Choose an unused prefix. Regular-expression locations and
-longer prefixes can overlap the mount while still passing nginx's
-configuration check.
+Front leaves the Forms mount unregistered when an existing nginx location
+claims the same prefix, a parent prefix or a path within the mount. This
+also covers regular expressions whose mandatory path prefix overlaps
+the mount. Front logs a warning and leaves Forms unregistered if a
+custom location's path cannot be determined, or if nginx rejects the
+combined configuration. The other Mailu routes keep using the existing
+configuration.
 
 Resolve the returned ``apiBasePath`` against the API origin. Append
 ``/validate`` or ``/sendmail`` and POST an application/json object of strings.
