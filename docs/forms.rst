@@ -34,7 +34,8 @@ custom location's path cannot be determined, as with an unanchored
 regular expression, or if nginx rejects the
 combined configuration. The other Mailu routes keep using the existing
 configuration. Unclaimed Forms URLs return 404 even when Mailu has a
-web root redirect.
+web root redirect. When front terminates TLS, the existing HTTP to
+HTTPS redirect continues to apply to the unregistered mount.
 
 Resolve the returned ``apiBasePath`` against the API origin. Append
 ``/validate`` or ``/sendmail`` and POST an application/json object of strings.

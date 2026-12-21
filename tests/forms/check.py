@@ -34,7 +34,7 @@ def request(op="schema", method="GET", https=True, payload=None, **headers):
 
 
 expected = {"offline": 503, "disabled": 404, "existing_location": 204, "existing_prefix": 404,
-            "existing_regex": 204}.get(mode, 200)
+            "existing_regex": 204, "direct_conflict": 204}.get(mode, 200)
 for _ in range(100):
     try:
         if request().status == expected:
@@ -66,6 +66,13 @@ if mode == "existing_regex":
 if mode == "trusted_tls":
     assert request(**{"X-Forwarded-Proto": "http"}).status == 403
     assert request(https=False).status == 403
+    sys.exit()
+if mode == "direct_conflict":
+    for operation in ("schema", "validate"):
+        redirection = request(operation, https=False)
+        assert redirection.status == 301
+        assert redirection.getheader("Location") == "https://webfront" + path + operation
+    assert request("validate").status == 404
     sys.exit()
 assert request("%73chema").status == 404
 assert request("schema/").status == 404

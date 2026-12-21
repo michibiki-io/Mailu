@@ -49,6 +49,10 @@ fi
 '
 TRUSTED=172.30.247.240 "${compose[@]}" up -d --no-deps webfront
 "${compose[@]}" run --rm --no-deps check trusted_tls
+printf '%s\n' 'location = /forms/contact/api/v1/schema { return 204; }' > "$dir/overrides/forms.conf"
+"${compose[@]}" restart webfront
+"${compose[@]}" run --rm --no-deps check direct_conflict
+rm "$dir/overrides/forms.conf"
 export FLAVOR=notls TRUSTED=172.30.247.240
 for WEB_BASE_PATH in /mailu /nested/mail; do
     export WEB_BASE_PATH
@@ -70,6 +74,8 @@ printf '%s\n' 'location /app { return 302 /app/#/login; }' > "$dir/overrides/for
 printf 'location ~ ^%s/forms/contact/api/v1/schema$ { return 204; }\n' "$WEB_BASE_PATH" >> "$dir/overrides/forms.conf"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check existing_regex "$WEB_BASE_PATH"
+regex_warnings=$("${compose[@]}" logs --no-color webfront | grep -Fc 'Existing nginx location overlaps the Forms mount')
+test "$regex_warnings" -gt "$warnings_after"
 printf 'location ~ ^(%s)/forms/contact/api/v1/schema$ { return 204; }\n' "$WEB_BASE_PATH" > "$dir/overrides/forms.conf"
 "${compose[@]}" restart webfront
 "${compose[@]}" run --rm --no-deps check existing_regex "$WEB_BASE_PATH"

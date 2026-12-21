@@ -11,12 +11,13 @@ from socrate import conf
 
 
 nginx_token = re.compile(
-    r"""#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|(?:\\.|\$\{[A-Za-z0-9_]+\}|[^\s{};"'\\])+"""
+    r"""#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|(?:\\.|\$\{[A-Za-z0-9_]+\}|[^\s{};\\])+"""
 )
 
 
 def clear(args):
-    args.update(FORMS_MAPS="", FORMS_LOCATION="", FORMS_FALLBACK="", FORMS_REDIRECT="$proxy_x_forwarded_proto")
+    args.update(FORMS_MAPS="", FORMS_LOCATION="", FORMS_FALLBACK="", FORMS_HTTP_FALLBACK="",
+                FORMS_REDIRECT="$proxy_x_forwarded_proto")
 
 
 def fallback(args):
@@ -24,6 +25,7 @@ def fallback(args):
 
 
 def unregister(args):
+    # Keep the HTTP redirect server's existing path to custom HTTPS routes.
     clear(args)
     fallback(args)
 
@@ -130,6 +132,7 @@ def configure(args):
     args["FORMS_REDIRECT"] = "$forms_redirect"
     if not args["FORMS_ACTIVE"]:
         fallback(args)
+        args["FORMS_HTTP_FALLBACK"] = args["FORMS_FALLBACK"]
         return
     args["FORMS_TARGET"] = "forms-http" if os.getenv("FORMS_HTTP_HOST") == "forms-http" else "127.0.0.1"
     args["FORMS_LOCATION"] = conf.jinja("/conf/forms.location", args)
