@@ -1,0 +1,7 @@
+# Apply after verifying that allowed sources reach the closed socket and denied sources are blocked.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: submission-permit, namespace: mailu}
+data:
+  allow-direct: |
+    allow-direct=true

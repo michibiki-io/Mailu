@@ -1,0 +1,78 @@
+# Use the existing Mailu env file with --env-file. Add compose-webmail.yaml
+# after this overlay when the instance already has a Webmail service.
+# Set FORMS_DIR to an absolute directory outside the checkout.
+services:
+  front:
+    image: ghcr.io/michibiki-io/mailu-nginx:${FORK_TAG:?}
+    environment:
+      FORMS_ENABLED: ${FORMS_ENABLED:-false}
+      FORMS_HTTP_HOST: forms-http
+      WEB_FORMS: ${WEB_FORMS:-/forms}
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
+    networks:
+      default: {}
+      forms_http: {ipv4_address: 172.31.98.3}
+  admin:
+    image: ghcr.io/michibiki-io/mailu-admin:${FORK_TAG:?}
+    environment:
+      FORMS_ENABLED: ${FORMS_ENABLED:-false}
+      WORKLOAD_SUBMISSION_ENABLED: "false"
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
+  smtp:
+    image: ghcr.io/michibiki-io/mailu-postfix:${FORK_TAG:?}
+    environment:
+      WORKLOAD_SUBMISSION_ENABLED: "false"
+  antispam:
+    configs:
+      - {source: forms-rspamd-logging, target: /etc/rspamd/override.d/logging.inc}
+  forms:
+    profiles: [forms]
+    extra_hosts: [workload-smtp:127.0.0.1]
+    image: ghcr.io/michibiki-io/mailu-forms:${FORK_TAG:?}
+    restart: unless-stopped
+    environment:
+      FORMS_ENABLED: ${FORMS_ENABLED:-false}
+      WEB_FORMS: ${WEB_FORMS:-/forms}
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
+      DOMAIN: ${DOMAIN:?}
+      FORMS_BIND: 172.31.98.2
+      FORMS_SMTP_HOST: workload-smtp
+      WORKLOAD_SUBMISSION_ENABLED: "false"
+      FORMS_ADMIN_URL: http://admin:8080
+    networks:
+      default: {}
+      forms_store: {}
+      forms_http:
+        aliases: [forms-http]
+        ipv4_address: 172.31.98.2
+    volumes:
+      - ${FORMS_DIR:?}/forms.yaml:/config/forms.yaml:ro
+    secrets:
+      - {source: store, target: /etc/mailu/forms-secrets/store}
+      - {source: validate, target: /etc/mailu/forms-secrets/validate}
+      - {source: sendmail, target: /etc/mailu/forms-secrets/sendmail}
+      - {source: smtp-ca, target: /etc/mailu/forms-secrets/smtp-ca}
+    healthcheck:
+      test: [CMD, /forms, health]
+  forms-store:
+    profiles: [forms]
+    image: redis:8.8.2-trixie
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes", --appendfsync, always, --maxmemory-policy, noeviction]
+    volumes: [forms-data:/data]
+    networks: [forms_store]
+volumes:
+  forms-data:
+networks:
+  forms_store: {internal: true}
+  forms_http:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.98.0/24}]
+secrets:
+  smtp-ca: {file: "${FORMS_DIR}/client/smtp-ca"}
+  store: {file: "${FORMS_DIR}/client/store"}
+  validate: {file: "${FORMS_DIR}/client/validate"}
+  sendmail: {file: "${FORMS_DIR}/client/sendmail"}
+configs:
+  forms-rspamd-logging: {file: "${FORMS_DIR}/rspamd-logging.inc"}

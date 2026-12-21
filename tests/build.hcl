@@ -42,6 +42,7 @@ group "default" {
     "imap",
     "oletools",
     "smtp",
+    "forms",
 
     "webmail",
 
@@ -257,4 +258,10 @@ target "webdav" {
     base = "target:base"
   }
   tags = tag("radicale")
+}
+
+target "forms" {
+  inherits = ["defaults"]
+  context = "optional/forms/"
+  tags = tag("forms")
 }

@@ -1,0 +1,74 @@
+# Helm overlay after helm.yaml for a release named mailu in namespace mailu.
+# Helm replaces lists. Keep all local entries when composing these lists.
+front:
+  extraVolumes:
+  - name: forms-config
+    configMap:
+      name: forms-config
+  - name: forms-client
+    secret:
+      secretName: forms-client
+  extraContainers:
+  - name: forms
+    image: ghcr.io/michibiki-io/mailu-forms:2024.06.80-r2
+    env:
+    - name: FORMS_ENABLED
+      value: 'true'
+    - name: FORMS_BIND
+      value: 127.0.0.1
+    - name: FORMS_SMTP_HOST
+      value: workload-smtp.mailu.svc.cluster.local
+    - name: WORKLOAD_SUBMISSION_ENABLED
+      value: 'true'
+    - name: FORMS_ADMIN_URL
+      value: http://mailu-admin:8080
+    - name: WEB_FORMS
+      value: /forms
+    - name: WEB_BASE_PATH
+      value: ''
+    - name: DOMAIN
+      value: example.com
+    volumeMounts:
+    - name: forms-config
+      mountPath: /config
+      readOnly: true
+    - name: forms-client
+      mountPath: /etc/mailu/forms-secrets
+      readOnly: true
+    livenessProbe:
+      exec:
+        command:
+        - /forms
+        - health
+      timeoutSeconds: 3
+      periodSeconds: 15
+postfix:
+  extraEnvVars:
+  - name: WORKLOAD_SUBMISSION_ENABLED
+    value: 'true'
+  - name: WORKLOAD_SUBMISSION_MODE
+    value: direct
+  extraVolumes:
+  - name: submission-server
+    secret:
+      secretName: submission-server
+      optional: true
+  - name: submission-permit
+    configMap:
+      name: submission-permit
+      optional: true
+  extraVolumeMounts:
+  - name: submission-server
+    mountPath: /submission
+    readOnly: true
+  - name: submission-permit
+    mountPath: /etc/mailu/workload-submission
+    readOnly: true
+admin:
+  extraEnvVars:
+  - name: FORMS_ENABLED
+    value: 'true'
+  - name: WORKLOAD_SUBMISSION_ENABLED
+    value: 'true'
+  - name: WEB_BASE_PATH
+    value: ''

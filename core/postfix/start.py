@@ -9,6 +9,7 @@ import sys
 import re
 
 from podop import run_server
+from workload_submission import submission_listener
 from socrate import system, conf
 from socrate.mailbox_forward import KEY_NAME, KEY_PATH, ROUTE_DOMAIN, SUBMISSION_PORT
 
@@ -67,6 +68,11 @@ context = dict(os.environ, DEFER_ON_TLS_ERROR=env.get('DEFER_ON_TLS_ERROR', True
 
 for postfix_file in glob.glob("/conf/*.cf"):
     conf.jinja(postfix_file, context, os.path.join("/etc/postfix", os.path.basename(postfix_file)))
+
+if listener := submission_listener(os.environ):
+    context["WORKLOAD_SUBMISSION_LISTENER"] = listener
+    with open("/etc/postfix/master.cf", "a") as master:
+        print(conf.jinja("/conf/workload-submission.master", context), file=master)
 
 if os.path.exists("/overrides/postfix.cf"):
     for line in open("/overrides/postfix.cf").read().strip().split("\n"):

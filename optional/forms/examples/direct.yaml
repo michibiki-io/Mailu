@@ -1,0 +1,10 @@
+# Apply with the selected admission policy. Verify the closed listener before granting permission.
+apiVersion: v1
+kind: Service
+metadata: {name: workload-smtp, namespace: mailu}
+spec:
+  selector:
+    app.kubernetes.io/name: mailu
+    app.kubernetes.io/instance: mailu
+    app.kubernetes.io/component: postfix
+  ports: [{name: submission, port: 10028, targetPort: 10028}]

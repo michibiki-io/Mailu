@@ -1,0 +1,124 @@
+# Overlay on tests/forwarding/compose.yaml (paths relative to that file).
+services:
+  admin:
+    environment:
+      FORMS_ENABLED: "true"
+      WORKLOAD_SUBMISSION_ENABLED: "true"
+      API: "true"
+      API_TOKEN: fixture-only
+  smtp:
+    networks:
+      default: {aliases: [workload-smtp-tunnel]}
+    environment:
+      WORKLOAD_SUBMISSION_ENABLED: "true"
+    volumes:
+      - ${MAILU_FORWARD_TLS_DIR}/server:/submission:ro
+      - ${MAILU_FORWARD_TLS_DIR}/postfix.cf:/overrides/postfix.cf:ro
+  antispam:
+    volumes:
+      - ../../optional/forms/examples/rspamd-logging.inc:/etc/rspamd/override.d/logging.inc:ro
+  relay:
+    environment:
+      FORMS_SUBMISSION_TEST: "true"
+  webfront:
+    image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
+    env_file: ../images/mailu.env
+    environment:
+      FORMS_ENABLED: ${FORMS_TEST_FRONT_ENABLED:-true}
+      FORMS_HTTP_HOST: forms-http
+      WEBMAIL: none
+      WEBROOT_REDIRECT: ${FORMS_TEST_ROOT_REDIRECT:-none}
+      API: ${FORMS_TEST_API:-true}
+      WEB_API: /api
+      WEB_FORMS: ${WEB_FORMS:-/forms}
+      MESSAGE_SIZE_LIMIT: ${FORMS_TEST_MESSAGE_SIZE_LIMIT:-50000000}
+      TLS_FLAVOR: ${FLAVOR:-cert}
+      REAL_IP_HEADER: X-Real-IP
+      REAL_IP_FROM: ${TRUSTED:-172.30.247.239}
+    networks:
+      default: {}
+      forms_http: {ipv4_address: 172.31.98.3}
+    volumes:
+      - ${MAILU_FORWARD_TLS_DIR}:/certs:ro
+      - ${MAILU_FORWARD_TLS_DIR}/overrides:/overrides:ro
+  issuer:
+    image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
+    entrypoint: [python3, /issuer.py]
+    volumes:
+      - ../forms/issuer.py:/issuer.py:ro
+      - ${MAILU_FORWARD_TLS_DIR}:/tls:ro
+  store:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, "yes", --appendfsync, always]
+  forms:
+    extra_hosts: [workload-smtp:127.0.0.1]
+    image: ${MAILU_FORMS_IMAGE:-mailu-test/mailu-forms:local}
+    environment:
+      FORMS_ENABLED: "true"
+      WORKLOAD_SUBMISSION_ENABLED: "true"
+      FORMS_SMTP_HOST: workload-smtp
+      FORMS_BIND: 172.31.98.2
+      DOMAIN: mail.example
+      SSL_CERT_FILE: /etc/mailu/forms-secrets/smtp-ca
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}
+    networks:
+      default: {}
+      forms_http:
+        ipv4_address: 172.31.98.2
+        aliases: [forms-http]
+    volumes:
+      - ${MAILU_FORWARD_TLS_DIR}/client:/etc/mailu/forms-secrets:ro
+      - ${MAILU_FORWARD_TLS_DIR}/forms.yaml:/config/forms.yaml:ro
+  postfix-tunnel:
+    image: cgr.dev/chainguard/stunnel@sha256:a2aa25d464ab117be7014ffc67b287152d88781c884a5fa52754218185474c09
+    command: [/stunnel.conf]
+    network_mode: service:smtp
+    volumes:
+      - ../../optional/forms/examples/stunnel-receiver.conf:/stunnel.conf:ro
+      - ${MAILU_FORWARD_TLS_DIR}/tunnel/receiver.pem:/etc/mailu/submission-tls/receiver-cert:ro
+      - ${MAILU_FORWARD_TLS_DIR}/tunnel/receiver.key:/etc/mailu/submission-tls/receiver-key:ro
+      - ${MAILU_FORWARD_TLS_DIR}/tunnel/workload-ca.pem:/etc/mailu/submission-tls/workload-ca:ro
+  forms-tunnel:
+    image: &ghostunnel docker.io/ghostunnel/ghostunnel:v1.12.0-distroless@sha256:ad682888ab92d159c569eab690c86fbe2bfd408c0e066532d92412f8a05269be
+    command: &sender-command
+      - client
+      - --skip-resolve
+      - --listen=127.0.0.1:10028
+      - --target=workload-smtp-tunnel:10465
+      - --verify-dns=workload-smtp-tunnel
+      - --cert=/etc/mailu/submission-tls/sender-cert
+      - --key=/etc/mailu/submission-tls/sender-key
+      - --cacert=/etc/mailu/submission-tls/receiver-ca
+    network_mode: service:forms
+    volumes: &sender
+      - ${MAILU_FORWARD_TLS_DIR}/tunnel/forms.pem:/etc/mailu/submission-tls/sender-cert:ro
+      - ${MAILU_FORWARD_TLS_DIR}/tunnel/forms.key:/etc/mailu/submission-tls/sender-key:ro
+      - ${MAILU_FORWARD_TLS_DIR}/tunnel/receiver-ca.pem:/etc/mailu/submission-tls/receiver-ca:ro
+    depends_on:
+      forms: {condition: service_started, restart: true}
+  workload:
+    image: ${MAILU_FORWARD_POSTFIX_IMAGE:-mailu-test/mailu-postfix:local}
+    entrypoint: [sleep, "3600"]
+    extra_hosts: [workload-smtp:127.0.0.1]
+    volumes:
+      - ../forms/submission.py:/submission.py:ro
+      - ${MAILU_FORWARD_TLS_DIR}/client:/client:ro
+      - state:/state
+  workload-tunnel:
+    image: *ghostunnel
+    command: *sender-command
+    network_mode: service:workload
+    volumes: *sender
+  check:
+    networks:
+      default:
+        ipv4_address: 172.30.247.240
+    entrypoint: [python3, /check.py]
+    volumes:
+      - ../forms/check.py:/check.py:ro
+      - ${MAILU_FORWARD_TLS_DIR}/client:/client:ro
+networks:
+  forms_http:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.98.0/24}]

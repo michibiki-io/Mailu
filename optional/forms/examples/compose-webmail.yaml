@@ -1,0 +1,6 @@
+# Add only when the base Compose file already configures Webmail.
+services:
+  webmail:
+    image: ghcr.io/michibiki-io/mailu-webmail:${FORK_TAG:?}
+    environment:
+      WEB_BASE_PATH: ${WEB_BASE_PATH:-}

@@ -13,6 +13,8 @@ from threading import Thread
 
 STATE = Path("/state")
 ENABLED = os.environ.get("FORWARD_AS_MAILBOX", "").lower() in ("yes", "true")
+SHARED_SUBMISSION = os.environ.get("FORMS_SUBMISSION_TEST") == "true"
+SUBMISSION_RECIPIENTS = {b"form-test@outside.example", b"workload-test@outside.example"}
 APPROVED = {b"drop@mail.example", b"keep@mail.example", b"failure@mail.example", b"routed@mail.example",
             b"local@mail.example", b"from@mail.example", b"self@mail.example"}
 TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -80,7 +82,8 @@ class Peer(StreamRequestHandler):
         if relay:
             if not authed or not tls:
                 status = 530
-            elif ENABLED and any(recipient != b"legacy@outside.example" for recipient in recipients):
+            elif (ENABLED and not (SHARED_SUBMISSION and set(recipients) <= SUBMISSION_RECIPIENTS)
+                  and any(recipient != b"legacy@outside.example" for recipient in recipients)):
                 from_fields = message.get_all("From", [])
                 if sender not in APPROVED or len(from_fields) != 1 or str(from_fields[0]).encode() != sender:
                     status = 535

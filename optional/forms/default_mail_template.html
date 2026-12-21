@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="{{ mail_locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ mail_title }}</title>
+  <style>
+    @media only screen and (max-width: 480px) {
+      .outer { padding: 14px 10px !important; }
+      .header { padding: 22px 20px !important; }
+      .heading { font-size: 25px !important; line-height: 33px !important; }
+      .fields { padding: 5px 18px 10px !important; }
+      .field-label, .field-value { display: block !important; width: auto !important; }
+      .field-label { padding: 11px 0 3px !important; border-bottom: 0 !important; }
+      .field-value { padding: 0 0 11px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background-color:#527897;color:#0c2034;font-family:Arial,'Hiragino Sans',Meiryo,sans-serif;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
+  <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#527897" style="width:100%;background-color:#527897;background-image:linear-gradient(145deg,#668aa7 0%,#527897 52%,#476e8d 100%);">
+    <tr>
+      <td class="outer" align="center" style="padding:34px 16px 28px;">
+        <!--[if mso]>
+        <table role="presentation" width="640" border="0" cellpadding="0" cellspacing="0" align="center"><tr><td>
+        <![endif]-->
+        <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="width:100%;max-width:640px;">
+          <tr>
+            <td class="header" bgcolor="#0c304e" style="padding:24px 34px 26px;border-radius:11px 11px 0 0;background-color:#0c304e;background-image:linear-gradient(132deg,#103956 0%,#0b2b47 77%,#153d5e 77%,#123653 84%,#0b2b47 84%);color:#ffffff;">
+              {% if contact_name %}
+              <p style="margin:0 0 7px;color:#c3def0;font-size:16px;line-height:23px;font-weight:bold;">{{ contact_name }}</p>
+              {% endif %}
+              <h1 class="heading" style="margin:0;color:#ffffff;font-size:30px;line-height:40px;font-weight:bold;">{{ mail_title }}</h1>
+            </td>
+          </tr>
+          <tr>
+            <td class="fields" bgcolor="#ffffff" style="padding:9px 24px 14px;border-radius:0 0 11px 11px;background-color:#ffffff;">
+              <table width="100%" border="0" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;border-collapse:collapse;">
+                {% for field in fields %}
+                <tr>
+                  <th class="field-label" scope="row" width="30%" align="left" valign="top" style="width:30%;padding:14px 9px 14px 8px;{% if not forloop.Last %}border-bottom:1px solid #cbd7df;{% endif %}color:#10243a;font-size:14px;font-weight:bold;line-height:21px;overflow-wrap:anywhere;">{{ field.Label }}</th>
+                  <td class="field-value" valign="top" style="padding:12px 8px 12px 0;{% if not forloop.Last %}border-bottom:1px solid #cbd7df;{% endif %}color:#10243a;font-size:16px;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere;word-wrap:break-word;">{% if field.Multiline %}<div style="padding:9px 12px;border-radius:8px;background-color:#e5f1fa;">{{ field.Value|escape|linebreaksbr|safe }}</div>{% else %}{{ field.Value|escape|linebreaksbr|safe }}{% endif %}</td>
+                </tr>
+                {% endfor %}
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 8px 0;color:#ffffff;font-size:14px;line-height:22px;">
+              {{ submitted_at_label }}&nbsp;&nbsp;{{ submitted_at }}
+              {% if homepage_url %}<br>
+              <a href="{{ homepage_url }}" style="color:#ffffff;text-decoration:underline;word-break:break-all;">{{ homepage_url }}</a>
+              {% endif %}
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td></tr></table>
+        <![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

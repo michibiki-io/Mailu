@@ -1,0 +1,64 @@
+store_url_file: /etc/mailu/forms-secrets/store
+smtp_tls:
+  ca_file: /etc/mailu/forms-secrets/smtp-ca
+limits:
+  body_bytes: 65536
+  validate_concurrency: 16
+  sendmail_concurrency: 4
+  submissions_per_hour: 100
+introspection:
+  endpoint: https://auth.example.com/introspect
+  timeout: 3s
+  clients:
+    validation:
+      client_id: validate
+      client_secret_file: /etc/mailu/forms-secrets/validate
+      expected_audience: contact-validate
+    submission:
+      client_id: sendmail
+      client_secret_file: /etc/mailu/forms-secrets/sendmail
+      expected_audience: contact-sendmail
+validation:
+  required: {tag: required, code: validation_required, message: 入力してください。}
+  email: {tag: email, code: validation_is_email, message: メールアドレスの形式を確認してください。}
+  length: {tag: max=4000, code: validation_max, message: 4000文字以内で入力してください。}
+forms:
+  - id: contact
+    server: {context_path: /contact}
+    security:
+      allowed_origins: [https://www.example.com]
+      rate_limit:
+        submissions_per_hour: 20
+        requests_per_minute: 60
+        failure_requests_per_minute: 20
+      idempotency: {ttl_seconds: 600}
+    authorization:
+      validate: {client: validation}
+      sendmail: {client: submission}
+    mail:
+      envelope_from: bounces@example.com
+      recipients: [sales@example.com]
+      subject: Web お問い合わせ
+      from_name: お問い合わせ窓口
+      reply_to_field: email
+      contact_name: 株式会社サンプル
+      homepage_url: https://www.example.com
+      timezone: Asia/Tokyo
+      submitted_at_format: "2006-01-02 15:04:05 MST"
+      locale: ja
+      translations:
+        ja:
+          field_labels:
+            email: メールアドレス
+            message: お問い合わせ内容
+        en:
+          subject: Website inquiry
+          from_name: Contact desk
+          contact_name: Example Company
+          field_labels:
+            email: Email address
+            message: Message
+    form:
+      fields:
+        - {name: email, label: メールアドレス, type: email, required: true, max_length: 320, rules: [required, email]}
+        - {name: message, label: 内容, type: textarea, required: true, max_length: 4000, rules: [required, length]}

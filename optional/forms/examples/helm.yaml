@@ -1,0 +1,62 @@
+# Release name mailu. Replace the example tag with the published fork tag.
+mailuVersion: "2024.06.80"
+subnet: 10.244.0.0/16
+networkPolicy:
+  enabled: true
+front:
+  kind: Deployment
+  replicaCount: 2
+  hostPort: {enabled: false}
+  image: {repository: michibiki-io/mailu-nginx, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - {name: FORMS_ENABLED, value: "true"}
+    - {name: WEB_FORMS, value: /forms}
+    # Set once here. The sidecar, Admin and Webmail use the same entry.
+    - &web-base-path {name: WEB_BASE_PATH, value: ""}
+  extraVolumes:
+    - name: forms-config
+      configMap: {name: forms-config}
+    - name: forms-client
+      secret: {secretName: forms-client}
+  extraContainers:
+    - name: forms
+      image: ghcr.io/michibiki-io/mailu-forms:2024.06.80-r2
+      env:
+        - {name: FORMS_ENABLED, value: "true"}
+        - {name: FORMS_BIND, value: 127.0.0.1}
+        - {name: FORMS_SMTP_HOST, value: workload-smtp}
+        - {name: WORKLOAD_SUBMISSION_ENABLED, value: "false"}
+        - {name: FORMS_ADMIN_URL, value: "http://mailu-admin:8080"}
+        - {name: WEB_FORMS, value: /forms}
+        - *web-base-path
+        - {name: DOMAIN, value: example.com}
+      volumeMounts:
+        - {name: forms-config, mountPath: /config, readOnly: true}
+        - {name: forms-client, mountPath: /etc/mailu/forms-secrets, readOnly: true}
+      livenessProbe:
+        exec: {command: [/forms, health]}
+        timeoutSeconds: 3
+        periodSeconds: 15
+admin:
+  image: {repository: michibiki-io/mailu-admin, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - {name: FORMS_ENABLED, value: "true"}
+    - {name: WORKLOAD_SUBMISSION_ENABLED, value: "false"}
+    - *web-base-path
+postfix:
+  image: {repository: michibiki-io/mailu-postfix, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - {name: WORKLOAD_SUBMISSION_ENABLED, value: "false"}
+webmail:
+  image: {repository: michibiki-io/mailu-webmail, tag: 2024.06.80-r2}
+  extraEnvVars:
+    - *web-base-path
+rspamd:
+  extraVolumes:
+    - name: forms-rspamd-logging
+      configMap: {name: forms-rspamd-logging}
+  extraVolumeMounts:
+    - name: forms-rspamd-logging
+      mountPath: /etc/rspamd/override.d/logging.inc
+      subPath: logging.inc
+      readOnly: true

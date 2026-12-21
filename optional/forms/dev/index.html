@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mailu Forms development client</title>
+<style>
+body {max-width:38rem; margin:3rem auto; padding:0 1rem; font:1rem/1.5 system-ui; color:#142d45}
+label {display:block; margin:1rem 0}
+input,textarea,select {display:block; width:100%; box-sizing:border-box; padding:.6rem; font:inherit}
+button {padding:.6rem 1rem; font:inherit}
+.error {color:#a00}
+</style>
+<h1>Mailu Forms</h1>
+<label>HTTPS schema URL<input type=url id=url placeholder="https://mail.example.com/forms/contact/api/v1/schema"></label>
+<button id=load>Load schema</button>
+<form id=contact-form novalidate></form>
+<label>Validation token<input type=password id=validate autocomplete=off></label>
+<label>Fresh submission token<input type=password id=sendmail autocomplete=off></label>
+<button id=check>Validate</button>
+<button id=send>Send</button>
+<button id=reset>New inquiry</button>
+<p role=status></p>
+<script src="app.js"></script>
+</html>

@@ -28,6 +28,12 @@ jobs:
         run: python3 -m unittest discover -s tests/release -v
       - name: Test mailbox forwarding message construction
         run: PYTHONPATH=core/base/libs/socrate python3 -m unittest discover -s tests/forwarding -v
+      - name: Test Forms with a shared Redis store
+        run: |
+          python3 -m unittest discover -s tests/forms -v
+          bash tests/forms/unit.sh
+      - name: Validate the published Forms Compose overlays
+        run: python3 tests/forms/render.py --compose-examples
       - name: Check GitHub Actions workflows
         env:
           ACTIONLINT_VERSION: '1.7.12'
@@ -103,6 +109,14 @@ jobs:
       - name: Test mailbox forwarding with an authenticated SMTP relay
         if: github.event_name == 'pull_request'
         run: bash tests/forwarding/smoke.sh
+      - name: Test Forms through front, Admin, Postfix and Rspamd
+        if: github.event_name == 'pull_request'
+        env:
+          MAILU_FORMS_IMAGE: mailu-test/mailu-forms:local
+          MAILU_FORWARD_ADMIN_IMAGE: mailu-test/mailu-admin:local
+          MAILU_FORWARD_POSTFIX_IMAGE: mailu-test/mailu-postfix:local
+          MAILU_FORWARD_RSPAMD_IMAGE: mailu-test/mailu-rspamd:local
+        run: bash tests/forms/smoke.sh
 
   oidc-regression:
     runs-on: ubuntu-latest
