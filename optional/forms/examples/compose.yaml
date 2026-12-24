@@ -49,8 +49,6 @@ services:
       - ${FORMS_DIR:?}/forms.yaml:/config/forms.yaml:ro
     secrets:
       - {source: store, target: /etc/mailu/forms-secrets/store}
-      - {source: validate, target: /etc/mailu/forms-secrets/validate}
-      - {source: sendmail, target: /etc/mailu/forms-secrets/sendmail}
       - {source: smtp-ca, target: /etc/mailu/forms-secrets/smtp-ca}
     healthcheck:
       test: [CMD, /forms, health]
@@ -72,7 +70,5 @@ networks:
 secrets:
   smtp-ca: {file: "${FORMS_DIR}/client/smtp-ca"}
   store: {file: "${FORMS_DIR}/client/store"}
-  validate: {file: "${FORMS_DIR}/client/validate"}
-  sendmail: {file: "${FORMS_DIR}/client/sendmail"}
 configs:
   forms-rspamd-logging: {file: "${FORMS_DIR}/rspamd-logging.inc"}

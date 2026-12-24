@@ -4,8 +4,7 @@ const statusBox = document.querySelector("[role=status]");
 const translations = new Map();
 const responseMessages = new Map([
   [400, "Review the entered values and try again."],
-  [401, "Obtain a valid token for this operation and try again."],
-  [403, "This site or token is not allowed to perform this operation."],
+  [403, "This site is not allowed to perform this operation."],
   [409, "This submission is pending, its result is unknown, or its contents differ. Use the same attempt to check an unchanged inquiry."],
   [413, "The request is too large. Shorten the input and try again."],
   [415, "The server requires an application/json request."],
@@ -103,16 +102,10 @@ async function run(action) {
       return;
     }
     const send = action === "sendmail";
-    const token = document.getElementById(action);
-    if (!token.value) {
-      statusBox.textContent = "Enter a token for this operation.";
-      return;
-    }
-    const headers = {"Content-Type": "application/json", Authorization: "Bearer " + token.value};
+    const headers = {"Content-Type": "application/json"};
     const body = JSON.stringify(Object.fromEntries(fields.map(({name}) =>
       [name, document.getElementById("field-" + name).value])));
     if (send) {
-      token.value = "";
       if (attempt?.body !== body) attempt = {body, key: crypto.randomUUID()};
       headers["Idempotency-Key"] = attempt.key;
     }

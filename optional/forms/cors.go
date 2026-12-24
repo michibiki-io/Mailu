@@ -60,13 +60,13 @@ func cors(h http.Header, r *http.Request, f *Form, method string) int {
 	for _, line := range r.Header.Values("Access-Control-Request-Headers") {
 		for _, k := range strings.Split(line, ",") {
 			switch http.CanonicalHeaderKey(strings.TrimSpace(k)) {
-			case "Authorization", "Content-Type", "Idempotency-Key":
+			case "Content-Type", "Idempotency-Key":
 			default:
 				return 403
 			}
 		}
 	}
-	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+	h.Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
 	h.Set("Access-Control-Allow-Methods", method)
 	return 204
 }

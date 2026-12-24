@@ -41,12 +41,6 @@ services:
     volumes:
       - ${MAILU_FORWARD_TLS_DIR}:/certs:ro
       - ${MAILU_FORWARD_TLS_DIR}/overrides:/overrides:ro
-  issuer:
-    image: ${MAILU_FORMS_FRONT_IMAGE:-mailu-test/mailu-nginx:local}
-    entrypoint: [python3, /issuer.py]
-    volumes:
-      - ../forms/issuer.py:/issuer.py:ro
-      - ${MAILU_FORWARD_TLS_DIR}:/tls:ro
   store:
     image: redis:7-alpine
     command: [redis-server, --appendonly, "yes", --appendfsync, always]
@@ -59,7 +53,6 @@ services:
       FORMS_SMTP_HOST: workload-smtp
       FORMS_BIND: 172.31.98.2
       DOMAIN: mail.example
-      SSL_CERT_FILE: /etc/mailu/forms-secrets/smtp-ca
       WEB_BASE_PATH: ${WEB_BASE_PATH:-}
     networks:
       default: {}

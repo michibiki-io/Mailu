@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"net/mail"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -38,21 +37,10 @@ type Config struct {
 		Send     int   `yaml:"sendmail_concurrency"`
 		Hour     int   `yaml:"submissions_per_hour"`
 	}
-	Introspection struct {
-		Endpoint string
-		Clients  map[string]*Client
-		Timeout  time.Duration
-	}
 	Validation map[string]ValidationRule
 	Forms      []*Form
 }
 
-type Client struct {
-	ID       string `yaml:"client_id"`
-	File     string `yaml:"client_secret_file"`
-	Audience string `yaml:"expected_audience"`
-	secret   string
-}
 type Mail struct {
 	From         string
 	Envelope     string `yaml:"envelope_from"`
@@ -78,20 +66,17 @@ type Form struct {
 	Security struct {
 		Origins []string `yaml:"allowed_origins"`
 		Rate    struct {
-			Hour     int `yaml:"submissions_per_hour"`
-			Requests int `yaml:"requests_per_minute"`
-			Failures int `yaml:"failure_requests_per_minute"`
+			Hour int `yaml:"submissions_per_hour"`
 		} `yaml:"rate_limit"`
 		Idempotency struct {
 			TTL int `yaml:"ttl_seconds"`
 		}
 	}
-	Authorization map[string]struct{ Client string }
-	Mail          Mail
-	Form          struct{ Fields []FieldConfig }
-	ready         atomic.Bool
-	fields        map[string]bool
-	public        map[string]ValidationRule
+	Mail   Mail
+	Form   struct{ Fields []FieldConfig }
+	ready  atomic.Bool
+	fields map[string]bool
+	public map[string]ValidationRule
 }
 type FieldConfig struct {
 	Name        string   `yaml:"name" json:"name"`
@@ -230,40 +215,23 @@ func load(data []byte, mount, host string) (s *Service, err error) {
 	c := new(Config)
 	l := &c.Limits
 	l.Body, l.Validate, l.Send, l.Hour = 65536, 16, 4, 100
-	a := &c.Introspection
-	a.Timeout = 3 * time.Second
 	d := yaml.NewDecoder(bytes.NewReader(data))
 	d.KnownFields(true)
 	require(d.Decode(c) == nil && d.Decode(new(any)) == io.EOF)
 	require(pathRE.MatchString(mount) && len(c.Forms) > 0 && l.Body > 0 && l.Body < 1<<62 && l.Validate > 0 && l.Send > 0 && l.Hour > 0)
-	u, e := url.Parse(a.Endpoint)
-	require(e == nil && u.Scheme == "https" && origin("https://"+u.Host) != "" && u.User == nil && !strings.Contains(a.Endpoint, "#") && !strings.HasSuffix(u.Host, ":") && a.Timeout > 0)
-	ids, auds, secrets, used := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for name, v := range a.Clients {
-		v.secret = secret(v.File)
-		require(strings.TrimSpace(name) != "" && strings.TrimSpace(v.ID) != "" && strings.TrimSpace(v.Audience) != "" && !ids[v.ID] && !auds[v.Audience] && !secrets[v.secret])
-		ids[v.ID], auds[v.Audience], secrets[v.secret] = true, true, true
-	}
 	roots := smtpTrustPool(c.TLS.CA)
 	if len(host) > 253 || !smtpHost.MatchString(host) {
 		host = ""
 	}
 	s = &Service{Config: c, submissionEnabled: strings.EqualFold(os.Getenv("WORKLOAD_SUBMISSION_ENABLED"), "true"),
 		tls:    &tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS12},
-		routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)},
-		issuer: httpClient(a.Timeout)}
+		routes: map[string]*Form{}, slots: map[string]chan struct{}{"validate": make(chan struct{}, l.Validate), "sendmail": make(chan struct{}, l.Send)}}
 	s.initRules()
 	forms := map[string]bool{}
 	for _, f := range c.Forms {
 		require(pathRE.MatchString("/"+f.ID) && !strings.Contains(f.ID, "/") && !forms[f.ID] && pathRE.MatchString(f.Server.Path))
 		forms[f.ID] = true
 		prefix := mount + f.Server.Path + "/api/v1/"
-		require(len(f.Authorization) == 2)
-		for op := range s.slots {
-			name := f.Authorization[op].Client
-			require(a.Clients[name] != nil && !used[name])
-			used[name] = true
-		}
 		for _, op := range []string{"schema", "validate", "sendmail"} {
 			require(s.routes[prefix+op] == nil)
 			s.routes[prefix+op] = f
@@ -274,7 +242,7 @@ func load(data []byte, mount, host string) (s *Service, err error) {
 		}
 		r := f.Security.Rate
 		n := len(f.Mail.Recipients)
-		require(n > 0 && n <= l.Hour && n <= r.Hour && r.Requests > 0 && r.Failures > 0 && f.Security.Idempotency.TTL > 30)
+		require(n > 0 && n <= l.Hour && n <= r.Hour && f.Security.Idempotency.TTL > 30)
 		s.initFields(f)
 		f.initMail()
 	}
@@ -291,8 +259,6 @@ func (f *Form) UnmarshalYAML(node *yaml.Node) error {
 	// Decode the same node strictly after applying per-form defaults.
 	type raw Form
 	f.Security.Rate.Hour = 20
-	f.Security.Rate.Requests = 60
-	f.Security.Rate.Failures = 20
 	f.Security.Idempotency.TTL = 600
 	b, e := yaml.Marshal(node)
 	if e != nil {

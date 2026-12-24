@@ -39,9 +39,9 @@ func TestQuotedDisplayFrom(t *testing.T) {
 			t.Errorf("accepted non-bare From %q", input)
 		}
 	}
-	cfg, server, _ := fixture(t)
+	cfg, _ := fixture(t)
 	cfg = strings.Replace(cfg, "      envelope_from:", "      from: '"+address+"'\n      envelope_from:", 1)
-	s := start(t, cfg, server)
+	s := start(t, cfg)
 	message, err := s.Forms[0].render(map[string]string{"email": "guest@example.net", "message": "fixture"})
 	if err != nil || !strings.Contains(string(message), `<"Forms @ desk"@example.com>`) {
 		t.Fatalf("expected a quoted From header, got %v\n%s", err, message)
@@ -81,7 +81,7 @@ func TestSenderGate(t *testing.T) {
 }
 
 func TestSMTP(t *testing.T) {
-	cfg, server, _ := fixture(t)
+	cfg, cert := fixture(t)
 	for _, tc := range []struct {
 		name, final string
 		want        outcome
@@ -91,7 +91,7 @@ func TestSMTP(t *testing.T) {
 		{"permanent", "550 rejected", rejected, true}, {"queued", "250 queued", accepted, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := start(t, cfg, server)
+			s := start(t, cfg)
 			s.tls.ServerName = "example.com"
 			if tc.name == "wrong name" {
 				s.tls.ServerName = "wrong.example"
@@ -128,7 +128,7 @@ func TestSMTP(t *testing.T) {
 						}
 					case "STARTTLS":
 						p.PrintfLine("220 ready")
-						secure := tls.Server(conn, &tls.Config{Certificates: server.TLS.Certificates})
+						secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
 						if secure.Handshake() != nil {
 							return
 						}

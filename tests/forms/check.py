@@ -90,7 +90,7 @@ if mode == "body_limit":
         conn.close()
     sys.exit()
 if mode == "external":
-    assert request("validate", "POST", Authorization="Bearer validate").status == 200
+    assert request("validate", "POST").status == 200
     assert request("sendmail", "OPTIONS", **{"Access-Control-Request-Method": "POST"}).status == 204
     assert request(https=False).status == 403
     sys.exit()
@@ -98,7 +98,7 @@ if mode in ("offline", "disabled", "existing_location"):
     assert not request().getheader("Access-Control-Allow-Origin")
     sys.exit()
 if mode == "existing_prefix":
-    assert request("validate", "POST", Authorization="Bearer validate").status == 204
+    assert request("validate", "POST").status == 204
     front = http.client.HTTPConnection("webfront", timeout=5)
     front.request("GET", "/health")
     assert front.getresponse().status == 204
@@ -106,7 +106,7 @@ if mode == "existing_prefix":
     sys.exit()
 if mode == "existing_regex":
     assert not request().getheader("Access-Control-Allow-Origin")
-    assert request("validate", "POST", Authorization="Bearer validate").status == 404
+    assert request("validate", "POST").status == 404
     sys.exit()
 if mode == "trusted_tls":
     assert request(**{"X-Forwarded-Proto": "http"}).status == 403
@@ -125,24 +125,26 @@ assert request(**{"X-Forwarded-Proto": "http"}).status == 200
 for method in ("GET", "OPTIONS", "POST"):
     response = request(method=method, https=False, **{"X-Forwarded-Proto": "https"})
     assert response.status == 403 and not response.getheader("Access-Control-Allow-Origin")
-assert request("validate", "POST", Authorization="Bearer validate").status == 200
-assert request("validate", "POST", Authorization="Bearer validate", **{"Idempotency-Key": "invalid key"}).status == 400
+assert request("validate", "POST").status == 200
+assert request("validate", "POST", **{"Idempotency-Key": "invalid key"}).status == 400
 oversized = request("validate", "POST", payload=" " * 65537)
 assert oversized.status == 413 and oversized.getheader("Access-Control-Allow-Origin") == origin
 chunked = request("validate", "POST", payload=iter((b" " * 40000, b" " * 25537)))
 assert chunked.status == 413 and chunked.getheader("Access-Control-Allow-Origin") == origin
 for _ in range(120):
-    if request("sendmail", "POST").status == 401:
+    if request("sendmail", "POST", payload="{}").status == 400:
         break
     time.sleep(1)
+else:
+    raise AssertionError("Forms sendmail did not become ready")
 for _ in range(180):
     try:
         socket.create_connection(("antispam", 11332), 2).close()
         break
     except OSError:
         time.sleep(1)
-for token in ("sendmail1", "sendmail2"):
-    assert request("sendmail", "POST", Authorization="Bearer " + token, **{"Idempotency-Key": "one"}).status == 200
+for _ in range(2):
+    assert request("sendmail", "POST", **{"Idempotency-Key": "one"}).status == 200
 events = Path("/state/deliveries")
 for _ in range(120):
     if events.exists() and len(events.read_text().splitlines()) >= 2:

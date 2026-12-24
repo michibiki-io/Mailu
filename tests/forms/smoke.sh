@@ -17,7 +17,7 @@ mkdir "$dir"/{client,server,overrides,tunnel}
 cat tests/forwarding/postfix.cf >"$dir/postfix.cf"
 cert() {
     openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=$1" \
-        -addext "subjectAltName=DNS:$1,DNS:issuer,DNS:webfront" -out "$2" -keyout "$3" 2>/dev/null
+        -addext "subjectAltName=DNS:$1,DNS:webfront" -out "$2" -keyout "$3" 2>/dev/null
 }
 cert workload-smtp "$dir/cert.pem" "$dir/key.pem"
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=receiver-ca \
@@ -45,10 +45,9 @@ cp "$dir/cert.pem" "$dir/server/server.pem"
 cp "$dir/cert.pem" "$dir/client/smtp-ca"
 chmod 644 "$dir/tunnel/receiver.key" "$dir/tunnel/forms.key"
 echo redis://store:6379 >"$dir/client/store"
-for op in validate sendmail; do echo test-$op >"$dir/client/$op"; done
-sed -e 's/auth.example.com/issuer:8443/' -e "s/bounces@example.com/'\"Local\"@MAIL.EXAMPLE'/" \
+sed -e "s/bounces@example.com/'\"Local\"@MAIL.EXAMPLE'/" \
     -e 's/sales@example.com/submission-alias@mail.example, form-test@outside.example/' optional/forms/examples/forms.yaml >"$dir/forms.yaml"
-"${compose[@]}" up -d admin redis antispam relay smtp issuer store webfront postfix-tunnel
+"${compose[@]}" up -d admin redis antispam relay smtp store webfront postfix-tunnel
 "${compose[@]}" run --rm --no-deps check offline
 "${compose[@]}" up -d forms forms-tunnel workload workload-tunnel
 "${compose[@]}" run --rm --no-deps check direct
