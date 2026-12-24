@@ -2,14 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/pem"
-	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -18,72 +15,43 @@ const api = "/nested/mail/forms/contact/api/v1/"
 const good = `{"email":"person@example.org","message":"<b>hello</b>"}`
 const allowed = "https://www.example.com:443"
 
-func fixture(t *testing.T) (string, *httptest.Server, *atomic.Int32) {
+func fixture(t *testing.T) (string, tls.Certificate) {
 	t.Helper()
 	t.Setenv("DOMAIN", "example.com")
 	t.Setenv("WORKLOAD_SUBMISSION_ENABLED", "true")
-	var calls atomic.Int32
-	var used sync.Map
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		id, pw, ok := r.BasicAuth()
-		if !ok || pw != "test-"+id || r.Method != "POST" {
-			t.Error("bad client authentication")
-		}
-		token := r.FormValue("token")
-		switch token {
-		case "wrong":
-			fmt.Fprint(w, `{"active":true,"aud":"wrong","single_use":false}`)
-			return
-		case "expired":
-			fmt.Fprint(w, `{"active":true,"exp":1}`)
-			return
-		case "missing":
-			fmt.Fprint(w, `{"active":true,"aud":"contact-validate"}`)
-			return
-		case "redirect":
-			http.Redirect(w, r, "/again", 307)
-			return
-		}
-		active := strings.HasPrefix(token, id)
-		if active && id == "sendmail" {
-			_, loaded := used.LoadOrStore(token, true)
-			active = !loaded
-		}
-		fmt.Fprintf(w, `{"active":%t,"aud":["contact-%s"],"single_use":%t,"sub":"%s"}`, active, id, id == "sendmail", token)
-	}))
-	t.Cleanup(server.Close)
 	dir := t.TempDir()
+	server := httptest.NewTLSServer(nil)
 	cert := server.TLS.Certificates[0]
+	server.Close()
 	crt := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
-	for name, v := range map[string]string{"store": value(os.Getenv("TEST_REDIS"), "redis://127.0.0.1:1"), "validate": "test-validate", "sendmail": "test-sendmail", "smtp-ca": crt} {
-		if e := os.WriteFile(dir+"/"+name, []byte(v), 0600); e != nil {
-			t.Fatal(e)
+	for name, contents := range map[string]string{
+		"store":   value(os.Getenv("TEST_REDIS"), "redis://127.0.0.1:1"),
+		"smtp-ca": crt,
+	} {
+		if err := os.WriteFile(dir+"/"+name, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	b, e := os.ReadFile("examples/forms.yaml")
-	if e != nil {
-		t.Fatal(e)
+	b, err := os.ReadFile("examples/forms.yaml")
+	if err != nil {
+		t.Fatal(err)
 	}
-	return strings.NewReplacer("/etc/mailu/forms-secrets", dir, "https://auth.example.com", server.URL).Replace(string(b)), server, &calls
+	return strings.ReplaceAll(string(b), "/etc/mailu/forms-secrets", dir), cert
 }
-func start(t *testing.T, cfg string, server *httptest.Server) *Service {
+func start(t *testing.T, cfg string) *Service {
 	t.Helper()
 	s, e := load([]byte(cfg), "/nested/mail/forms", "workload-smtp")
 	if e != nil {
 		t.Fatal(e)
 	}
-	s.issuer.Transport = server.Client().Transport
 	s.Forms[0].ready.Store(true)
 	t.Cleanup(func() { s.db.Close() })
 	return s
 }
-func call(s *Service, op, token, body, key, ip string) *httptest.ResponseRecorder {
+func call(s *Service, op, body, key string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", api+op, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json; charset=UTF-8")
-	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Origin", allowed)
-	r.Header.Set("X-Real-IP", ip)
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
 	}
@@ -92,15 +60,15 @@ func call(s *Service, op, token, body, key, ip string) *httptest.ResponseRecorde
 	return w
 }
 func TestConfig(t *testing.T) {
-	cfg, server, _ := fixture(t)
+	cfg, _ := fixture(t)
 	addresses := strings.NewReplacer("bounces@example.com", `'"Bounces"@EXAMPLE.COM'`, "sales@example.com", "Sales@EXAMPLE.COM")
-	s := start(t, addresses.Replace(cfg), server)
+	s := start(t, addresses.Replace(cfg))
 	for _, form := range s.Forms {
 		if form.Mail.Envelope != "bounces@example.com" || form.Mail.Recipients[0] != "sales@example.com" {
 			t.Fatalf("expected canonical local mailboxes, got %q and %v", form.Mail.Envelope, form.Mail.Recipients)
 		}
 	}
-	for _, pair := range [][2]string{{"600", "30"}, {"client: submission", "client: validation"}, {"contact-sendmail", "contact-validate"}, {"client_id: sendmail", "client_id: validate"}, {"email, label", "fields, label"}, {"message, label", "email, label"}, {"recipients:", "bad:"}, {"[sales@example.com]", "[sales@example.com, sales@example.com]"}, {"[required, length]", "[missing]"}, {"tag: max=4000", "pattern: '['"}, {"https://127", "http://127"}, {"subject: Web お問い合わせ", "subject: \"a\\nb\""}, {"submissions_per_hour: 20", "submissions_per_hour: 0"}} {
+	for _, pair := range [][2]string{{"600", "30"}, {"email, label", "fields, label"}, {"message, label", "email, label"}, {"recipients:", "bad:"}, {"[sales@example.com]", "[sales@example.com, sales@example.com]"}, {"[required, length]", "[missing]"}, {"tag: max=4000", "pattern: '['"}, {"subject: Web お問い合わせ", "subject: \"a\\nb\""}, {"submissions_per_hour: 20", "submissions_per_hour: 0"}} {
 		if _, e := load([]byte(strings.Replace(cfg, pair[0], pair[1], 1)), "/forms", "workload-smtp"); e == nil {
 			t.Errorf("accepted %v", pair)
 		}
@@ -108,7 +76,7 @@ func TestConfig(t *testing.T) {
 }
 
 func TestExplicitMailTemplate(t *testing.T) {
-	cfg, server, _ := fixture(t)
+	cfg, _ := fixture(t)
 	t.Chdir(t.TempDir())
 	cfg = strings.Replace(cfg, "      envelope_from:", "      template_path: default_mail_template.html\n      envelope_from:", 1)
 	if s, err := load([]byte(cfg), "/forms", "workload-smtp"); s != nil || err == nil {
@@ -117,7 +85,7 @@ func TestExplicitMailTemplate(t *testing.T) {
 	if err := os.WriteFile("default_mail_template.html", []byte("<p>Operator template {{ message }}</p>"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := start(t, cfg, server)
+	s := start(t, cfg)
 	message, err := s.Forms[0].render(map[string]string{"message": "<fixture>"})
 	if err != nil || !strings.Contains(string(message), "Operator template &lt;fixture&gt;") {
 		t.Fatalf("explicit template was not rendered: %v", err)
@@ -125,7 +93,7 @@ func TestExplicitMailTemplate(t *testing.T) {
 }
 
 func TestSubmissionTargetAndEnablement(t *testing.T) {
-	cfg, server, _ := fixture(t)
+	cfg, _ := fixture(t)
 	for _, host := range []string{"workload-smtp", "workload-smtp.mailu.svc.cluster.local"} {
 		s, err := load([]byte(cfg), "/forms", host)
 		if err != nil {
@@ -145,13 +113,13 @@ func TestSubmissionTargetAndEnablement(t *testing.T) {
 		if checked.tls.ServerName != "" {
 			t.Errorf("accepted invalid submission host %q", host)
 		}
-		if code := call(checked, "sendmail", "invalid-token", good, "", "192.0.2.1").Code; code != 503 {
+		if code := call(checked, "sendmail", good, "").Code; code != 503 {
 			t.Errorf("invalid host sendmail = %d, want 503", code)
 		}
 	}
 	t.Setenv("WORKLOAD_SUBMISSION_ENABLED", "false")
-	s := start(t, cfg, server)
-	if code := call(s, "sendmail", "invalid-token", good, "", "192.0.2.1").Code; code != 503 {
+	s := start(t, cfg)
+	if code := call(s, "sendmail", good, "").Code; code != 503 {
 		t.Fatalf("disabled sendmail = %d, want 503", code)
 	}
 }
@@ -161,7 +129,7 @@ func TestSMTPPEMFiles(t *testing.T) {
 		{"ca_file:", "smtp-ca", "CERTIFICATE"},
 	} {
 		t.Run(file.name, func(t *testing.T) {
-			cfg, server, _ := fixture(t)
+			cfg, _ := fixture(t)
 			var path string
 			for _, line := range strings.Split(cfg, "\n") {
 				if value, ok := strings.CutPrefix(strings.TrimSpace(line), file.setting); ok {
@@ -196,40 +164,41 @@ func TestSMTPPEMFiles(t *testing.T) {
 			if err := os.WriteFile(path, valid, 0600); err != nil {
 				t.Fatal(err)
 			}
-			start(t, cfg, server)
+			start(t, cfg)
 		})
 	}
 }
 func TestHTTP(t *testing.T) {
-	cfg, server, calls := fixture(t)
-	s := start(t, cfg, server)
+	cfg, _ := fixture(t)
+	s := start(t, cfg)
 	for _, tc := range []struct {
-		method, op, origin, media, auth, body, key, preflight string
-		code                                                  int
+		method, op, origin, media, body, key, preflight, headers string
+		code                                                     int
 	}{
 		{"GET", "schema", "", "", "", "", "", "", 200},
 		{"GET", "schema", "https://bad.example", "", "", "", "", "", 403},
 		{"GET", "schema/", allowed, "", "", "", "", "", 404},
 		{"GET", "%73chema", allowed, "", "", "", "", "", 404},
 		{"PUT", "sendmail", allowed, "", "", "", "", "", 405},
-		{"OPTIONS", "validate", allowed, "", "", "", "", "POST", 204},
-		{"OPTIONS", "schema", allowed, "", "", "", "", "POST", 403},
-		{"OPTIONS", "sendmail", "", "", "", "", "", "POST", 403},
+		{"OPTIONS", "validate", allowed, "", "", "", "POST", "content-type, idempotency-key", 204},
+		{"OPTIONS", "sendmail", allowed, "", "", "", "POST", "authorization", 403},
+		{"OPTIONS", "schema", allowed, "", "", "", "POST", "", 403},
+		{"OPTIONS", "sendmail", "", "", "", "", "POST", "", 403},
 		{"POST", "sendmail", "", "", "", "", "", "", 403},
-		{"POST", "validate", allowed, "", "", strings.Repeat("x", 65537), "", "", 413},
+		{"POST", "validate", allowed, "", strings.Repeat("x", 65537), "", "", "", 413},
 		{"POST", "sendmail", allowed, "text/plain", "", "", "", "", 415},
-		{"POST", "validate", allowed, "application/json", "bad", "{", "", "", 401},
-		{"POST", "sendmail", allowed, "application/json", "Bearer a", "{", "bad key", "", 400},
-		{"POST", "sendmail", allowed, "application/json", "duplicate", "{", "", "", 401},
+		{"POST", "validate", allowed, "application/json", "{", "", "", "", 400},
+		{"POST", "sendmail", allowed, "application/json", good, "bad key", "", "", 400},
+		{"POST", "validate", allowed, "application/json", good, "", "", "", 200},
 	} {
 		r := httptest.NewRequest(tc.method, api+tc.op, strings.NewReader(tc.body))
-		for k, v := range map[string]string{"Origin": tc.origin, "Authorization": tc.auth, "Content-Type": tc.media, "Idempotency-Key": tc.key, "Access-Control-Request-Method": tc.preflight} {
+		for k, v := range map[string]string{
+			"Origin": tc.origin, "Content-Type": tc.media, "Idempotency-Key": tc.key,
+			"Access-Control-Request-Method": tc.preflight, "Access-Control-Request-Headers": tc.headers,
+		} {
 			if v != "" {
 				r.Header.Set(k, v)
 			}
-		}
-		if tc.auth == "duplicate" {
-			r.Header["Authorization"] = []string{"Bearer a", "Bearer b"}
 		}
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)
@@ -239,116 +208,85 @@ func TestHTTP(t *testing.T) {
 		if tc.origin == allowed && tc.code != 404 && (w.Header().Get("Access-Control-Allow-Origin") != allowed || w.Header().Get("Access-Control-Expose-Headers") != "Retry-After") {
 			t.Error("CORS")
 		}
-		if tc.code == 200 && (!strings.Contains(w.Body.String(), strings.TrimSuffix(api, "/")) || strings.Contains(w.Body.String(), "sales@")) {
+		if tc.code == 204 && w.Header().Get("Access-Control-Allow-Headers") != "Content-Type, Idempotency-Key" {
+			t.Error("preflight headers")
+		}
+		if tc.op == "schema" && tc.code == 200 && (!strings.Contains(w.Body.String(), strings.TrimSuffix(api, "/")) || strings.Contains(w.Body.String(), "sales@")) {
 			t.Error("schema")
 		}
 	}
-	if calls.Load() != 0 {
-		t.Error("early introspection")
-	}
 }
+
 func TestSharedState(t *testing.T) {
 	if os.Getenv("TEST_REDIS") == "" {
 		t.Skip("use tests/forms/unit.sh")
 	}
-	cfg, server, calls := fixture(t)
-	s := start(t, cfg, server)
-	for _, op := range []string{"validate", "sendmail"} {
-		w := call(s, op, op, good, "invalid key", "192.0.2.1")
-		if w.Code != 400 || calls.Load() != 0 {
-			t.Fatalf("%s checked the invalid key too late: status=%d, issuer calls=%d", op, w.Code, calls.Load())
-		}
-	}
-	var attempts atomic.Int32
+	cfg, _ := fixture(t)
+	s, other := start(t, cfg), start(t, cfg)
+	attempts := 0
 	deliver := func(ctx context.Context, m *Mail, b []byte) outcome {
 		if strings.Contains(string(b), "<b>hello") || !strings.Contains(string(b), "forms@example.com") {
 			t.Error("unsafe message")
 		}
-		attempts.Add(1)
+		attempts++
 		return accepted
 	}
-	s.deliver = deliver
-	post := func(s *Service, op, token, body, key string, want int) string {
+	s.deliver, other.deliver = deliver, deliver
+	post := func(service *Service, op, body, key string, want int) string {
 		t.Helper()
-		w := call(s, op, token, body, key, "192.0.2.1")
+		w := call(service, op, body, key)
 		if w.Code != want {
-			t.Errorf("%s got %d want %d", token, w.Code, want)
+			t.Errorf("%s with key %q got %d want %d", op, key, w.Code, want)
+		}
+		if want == 429 && w.Header().Get("Retry-After") == "" {
+			t.Error("missing Retry-After")
 		}
 		return w.Body.String()
 	}
-	for token, code := range map[string]int{"expired": 401, "invalid": 401, "wrong": 403, "redirect": 503, "missing": 503, "sendmail1": 401} {
-		post(s, "validate", token, "{", "", code)
-	}
-	a := post(s, "validate", "validate", "{}", "", 400)
-	if b := post(s, "sendmail", "sendmail1", "{}", "", 400); a != b || !strings.Contains(a, "validation_required") {
+	a := post(s, "validate", "{}", "", 400)
+	if b := post(s, "sendmail", "{}", "", 400); a != b || !strings.Contains(a, "validation_required") {
 		t.Error("field errors")
 	}
-	post(s, "sendmail", "sendmail1", good, "", 401)
-	post(s, "sendmail", "sendmail2", good, "one", 200)
-	other := start(t, cfg, server)
-	other.deliver = deliver
-	post(other, "sendmail", "sendmail3", good, "one", 200)
-	post(other, "sendmail", "sendmail4", strings.Replace(good, "hello", "new", 1), "one", 409)
-	if attempts.Load() != 1 {
+	post(s, "sendmail", good, "one", 200)
+	post(other, "sendmail", good, "one", 200)
+	post(other, "sendmail", strings.Replace(good, "hello", "new", 1), "one", 409)
+	if attempts != 1 {
 		t.Fatal("duplicate")
 	}
-	for i, test := range []struct {
+	for _, test := range []struct {
+		key  string
 		out  outcome
 		want int
-	}{{uncertain, 409}, {rejected, 200}} {
+	}{{"uncertain", uncertain, 409}, {"rejected", rejected, 200}} {
 		s.deliver = func(context.Context, *Mail, []byte) outcome { return test.out }
-		k := fmt.Sprint(i)
-		post(s, "sendmail", "sendmail-a"+k, good, k, 503)
-		post(other, "sendmail", "sendmail-b"+k, good, k, test.want)
-	}
-	var wg sync.WaitGroup
-	for i := range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			w := call(other, "sendmail", "sendmail-once", good, fmt.Sprintf("p%d", i), "192.0.2.2")
-			if w.Code != 401 && w.Code != 200 {
-				t.Error(w.Code)
-			}
-		}()
-	}
-	wg.Wait()
-	if attempts.Load() != 3 {
-		t.Error("single use")
+		post(s, "sendmail", good, test.key, 503)
+		post(other, "sendmail", good, test.key, test.want)
 	}
 	for _, service := range []*Service{s, other} {
-		service.Forms[0].Security.Rate.Requests = 2
-		service.Forms[0].Security.Rate.Failures = 1
+		service.Forms[0].Mail.Recipients = []string{"a@example.com", "b@example.com"}
+		service.Forms[0].Security.Rate.Hour = 7
+		service.deliver = deliver
 	}
-	call(s, "validate", "validate", good, "", "2001:db8::1")
-	call(other, "validate", "validate", good, "", "2001:db8::2")
-	call(s, "validate", "validate", "{}", "", "192.0.2.10")
-	before := calls.Load()
-	for _, ip := range []string{"2001:db8::3", "192.0.2.10"} {
-		if w := call(other, "validate", "validate", good, "", ip); w.Code != 429 || w.Header().Get("Retry-After") == "" {
-			t.Error("minute limit", w.Code)
-		}
+	post(s, "sendmail", good, "quota1", 200)
+	post(other, "sendmail", good, "quota2", 429)
+	post(other, "sendmail", good, "quota1", 200)
+
+	// Check the same global quota across a separate form on the other replica.
+	total, err := s.db.ZCard(context.Background(), "global").Result()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if calls.Load() != before {
-		t.Error("late limit")
-	}
-	if w := call(other, "validate", "validate", good, "", "2001:db8:0:1::1"); w.Code != 200 {
-		t.Error("wrong bucket")
-	}
-	for _, srv := range []*Service{s, other} {
-		srv.Forms[0].Mail.Recipients = []string{"a@example.com", "b@example.com"}
-		srv.Forms[0].Security.Rate.Hour = 7
-		srv.deliver = deliver
-	}
-	if w := call(s, "sendmail", "sendmail-q1", good, "quota1", "192.0.2.11"); w.Code != 200 {
-		t.Error(w.Code)
-	}
-	if w := call(other, "sendmail", "sendmail-q2", good, "quota2", "192.0.2.11"); w.Code != 429 {
-		t.Error(w.Code)
-	}
+	other.Forms[0].ID = "second-form"
+	other.Limits.Hour = int(total) + 1
+	post(other, "sendmail", good, "global", 429)
+
 	other.db.Close()
-	if w := call(other, "validate", "validate", good, "", "192.0.2.12"); w.Code != 503 {
-		t.Error("storage unavailable")
+	post(other, "validate", good, "", 200)
+	post(other, "validate", "{}", "", 400)
+	post(other, "sendmail", good, "unavailable", 503)
+	post(other, "sendmail", good, "", 503)
+	if attempts != 3 {
+		t.Errorf("unexpected number of deliveries: %d", attempts)
 	}
 }
 
@@ -356,19 +294,20 @@ func TestConcurrencyAndReservation(t *testing.T) {
 	if os.Getenv("TEST_REDIS") == "" {
 		t.Skip("use tests/forms/unit.sh")
 	}
-	cfg, server, calls := fixture(t)
+	cfg, _ := fixture(t)
 	cfg = strings.Replace(cfg, "id: contact", "id: contention", 1)
-	a, b := start(t, cfg, server), start(t, cfg, server)
+	a, b := start(t, cfg), start(t, cfg)
 	a.slots["validate"] = make(chan struct{}, 1)
+	a.slots["sendmail"] = make(chan struct{}, 1)
 	a.slots["validate"] <- struct{}{}
-	if w := call(a, "validate", "validate", good, "", "192.0.2.99"); w.Code != 429 || w.Header().Get("Retry-After") != "1" || calls.Load() != 0 {
+	if w := call(a, "validate", good, ""); w.Code != 429 || w.Header().Get("Retry-After") != "1" {
 		t.Fatal("slot did not reject early")
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	a.deliver = func(context.Context, *Mail, []byte) outcome { close(entered); <-release; return accepted }
 	b.deliver = func(context.Context, *Mail, []byte) outcome { t.Error("second delivery"); return rejected }
 	result := make(chan int, 1)
-	go func() { result <- call(a, "sendmail", "sendmail-first", good, "same", "192.0.2.99").Code }()
+	go func() { result <- call(a, "sendmail", good, "same").Code }()
 	select {
 	case <-entered:
 	case code := <-result:
@@ -376,16 +315,50 @@ func TestConcurrencyAndReservation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("delivery timeout")
 	}
-	w := call(b, "sendmail", "sendmail-next", good, "same", "192.0.2.99")
+	busy := call(a, "sendmail", good, "another-key")
+	w := call(b, "sendmail", good, "same")
 	close(release)
+	if busy.Code != 429 || busy.Header().Get("Retry-After") != "1" {
+		t.Errorf("sendmail concurrency limit returned %d", busy.Code)
+	}
 	if <-result != 200 || w.Code != 409 {
 		t.Fatal("reservation not exclusive")
 	}
 	// The same key on another form must be independent.
 	b.Forms[0].ID = "different"
 	b.deliver = func(context.Context, *Mail, []byte) outcome { return rejected }
-	if w := call(b, "sendmail", "sendmail-other", good, "same", "192.0.2.99"); w.Code != 503 {
+	if w := call(b, "sendmail", good, "same"); w.Code != 503 {
 		t.Error(w.Code)
+	}
+}
+
+func TestSubmissionResultRecordingFailure(t *testing.T) {
+	if os.Getenv("TEST_REDIS") == "" {
+		t.Skip("use tests/forms/unit.sh")
+	}
+	cfg, _ := fixture(t)
+	cfg = strings.Replace(cfg, "id: contact", "id: recording-failure", 1)
+	first, other := start(t, cfg), start(t, cfg)
+	delivered := false
+	first.deliver = func(context.Context, *Mail, []byte) outcome {
+		delivered = true
+		if err := first.db.Close(); err != nil {
+			t.Error(err)
+		}
+		return accepted
+	}
+	other.deliver = func(context.Context, *Mail, []byte) outcome {
+		t.Error("duplicate delivery after SMTP acceptance")
+		return rejected
+	}
+	if w := call(first, "sendmail", good, "lost-result"); w.Code != 503 {
+		t.Errorf("result recording failure returned %d", w.Code)
+	}
+	if !delivered {
+		t.Fatal("initial delivery did not reach SMTP")
+	}
+	if w := call(other, "sendmail", good, "lost-result"); w.Code != 409 {
+		t.Errorf("retry after result recording failure returned %d", w.Code)
 	}
 }
 
@@ -393,8 +366,8 @@ func TestSubmissionReservesTimeToReleaseKey(t *testing.T) {
 	if os.Getenv("TEST_REDIS") == "" {
 		t.Skip("use tests/forms/unit.sh")
 	}
-	cfg, issuer, _ := fixture(t)
-	s := start(t, cfg, issuer)
+	cfg, _ := fixture(t)
+	s := start(t, cfg)
 	started := time.Now()
 	s.deliver = func(ctx context.Context, _ *Mail, _ []byte) outcome {
 		deadline, ok := ctx.Deadline()
@@ -414,7 +387,7 @@ func TestSubmissionReservesTimeToReleaseKey(t *testing.T) {
 }
 
 func TestRulesAndDefaults(t *testing.T) {
-	cfg, server, _ := fixture(t)
+	cfg, _ := fixture(t)
 	cfg = strings.Replace(cfg, "validation:\n  required:", `validation:
   phone: {tag: jp_phone, code: phone, message: phone}
   choice: {tag: oneof=one two, code: choice, message: choice}
@@ -424,7 +397,7 @@ func TestRulesAndDefaults(t *testing.T) {
         - {name: category, label: Category, type: select, options: [one, two], default: one, rules: [choice]}
         - {name: zip, label: Zip, type: text, rules: [zip]}
 `
-	s := start(t, cfg, server)
+	s := start(t, cfg)
 	obj := object([]byte(good))
 	obj["phone"] = "090-1234-5678"
 	values, errs := s.validate(s.Forms[0], obj)

@@ -6,18 +6,6 @@ limits:
   validate_concurrency: 16
   sendmail_concurrency: 4
   submissions_per_hour: 100
-introspection:
-  endpoint: https://auth.example.com/introspect
-  timeout: 3s
-  clients:
-    validation:
-      client_id: validate
-      client_secret_file: /etc/mailu/forms-secrets/validate
-      expected_audience: contact-validate
-    submission:
-      client_id: sendmail
-      client_secret_file: /etc/mailu/forms-secrets/sendmail
-      expected_audience: contact-sendmail
 validation:
   required: {tag: required, code: validation_required, message: 入力してください。}
   email: {tag: email, code: validation_is_email, message: メールアドレスの形式を確認してください。}
@@ -29,12 +17,7 @@ forms:
       allowed_origins: [https://www.example.com]
       rate_limit:
         submissions_per_hour: 20
-        requests_per_minute: 60
-        failure_requests_per_minute: 20
       idempotency: {ttl_seconds: 600}
-    authorization:
-      validate: {client: validation}
-      sendmail: {client: submission}
     mail:
       envelope_from: bounces@example.com
       recipients: [sales@example.com]

@@ -98,7 +98,7 @@ Deploy matching fork images for Admin and Postfix and have your relay approve ea
 
 Forms and workload Submission are both off by default. Enable each separately.
 
-- Set `FORMS_ENABLED=true` on front, Admin and Forms to accept inquiries from static sites. Forms delivers only to fixed recipients you configure. An external token issuer must validate and consume a single-use token for each send request.
+- Set `FORMS_ENABLED=true` on front, Admin and Forms to accept inquiries from static sites. Forms validates input and delivers to the recipients you configure. Route public Forms requests through a gateway for IP-based rate limits and any required authentication. Allow web traffic to front only from the gateway. Reuse an `Idempotency-Key` when retrying the same submission to avoid duplicate delivery.
 - Set `WORKLOAD_SUBMISSION_ENABLED=true` on Admin and Postfix to allow internal workloads to submit mail. Pass the same setting to Forms if deployed. Forms needs Submission to send mail. Other workloads can use Submission without Forms.
 
 Keep Postfix TCP port `10028` internal. Clients must use STARTTLS and verify the server certificate chain and hostname. Both the envelope sender and the single visible `From` address must use domains managed by Mailu. Recipients may be internal or external.
@@ -206,7 +206,7 @@ Admin と Postfix には同じタグのフォークイメージを使い、転�
 
 Forms とワークロード向けの共有 Submission はどちらも既定では無効です。それぞれ個別に有効にします。
 
-- 静的サイトからの問い合わせを受け付けるには、front、Admin、Forms に `FORMS_ENABLED=true` を設定します。Forms の送信先は事前に設定した宛先に限定されます。送信リクエストごとに、外部のトークン発行者が使い切りのトークンを検証し、使用済みにする必要があります。
+- 静的サイトからの問い合わせを受け付けるには、front、Admin、Forms に `FORMS_ENABLED=true` を設定します。Forms は入力を検証し、設定済みの宛先に配送します。公開する場合は Gateway で IP 別のレート制限や必要な認証を適用し、front の HTTP・HTTPS への接続を Gateway からだけ許可します。同じ投稿を再試行するときは、同じ `Idempotency-Key` を使って重複配送を防ぎます。
 - 内部のワークロードからメールを送信するには、Admin と Postfix に `WORKLOAD_SUBMISSION_ENABLED=true` を設定します。Forms を導入する場合は Forms にも同じ値を設定します。Forms からのメール送信には Submission が必要です。ほかのワークロードは Forms を導入せずに Submission を利用できます。
 
 Postfix の TCP ポート `10028` は内部専用です。クライアントは必ず STARTTLS を使い、サーバー証明書のチェーンとホスト名を検証してください。

@@ -11,6 +11,7 @@ import (
 	"mime"
 	"mime/quotedprintable"
 	"net"
+	"net/http"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
@@ -141,7 +142,13 @@ func (s *Service) transaction(ctx context.Context, conn net.Conn, m *Mail, msg [
 	return uncertain
 }
 
-var admin = httpClient(3 * time.Second)
+var admin = &http.Client{
+	Timeout:   3 * time.Second,
+	Transport: &http.Transport{DisableKeepAlives: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 func lookup(endpoint string, dst any) bool {
 	resp, e := admin.Get(endpoint)

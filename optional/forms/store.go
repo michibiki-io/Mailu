@@ -9,34 +9,34 @@ import (
 	"time"
 )
 
-// Both rolling windows are checked before either is charged. A failure
-// counter is read-only on admission and incremented on completion.
-const window = `
+// Check the form and global rolling quotas before charging either.
+const recipientWindow = `
 local t=redis.call('TIME')
 local now=t[1]*1000000+t[2]
-local span=tonumber(ARGV[1])
+local span=3600
+local recipients=tonumber(ARGV[3])
 local retry=0
 for i,key in ipairs(KEYS) do
  redis.call('ZREMRANGEBYSCORE',key,'-inf',now-span*1000000)
- local cap=tonumber(ARGV[i+1])
- local cost=math.max(1,tonumber(ARGV[i+3]))
- local overflow=redis.call('ZCARD',key)+cost-cap
- if cap>0 and overflow>0 then
+ local cap=tonumber(ARGV[i])
+ local overflow=redis.call('ZCARD',key)+recipients-cap
+ if overflow>0 then
   local first=redis.call('ZRANGE',key,overflow-1,overflow-1,'WITHSCORES')
   retry=math.max(retry,math.ceil(span-(now-first[2])/1000000))
  end
 end
 if retry>0 then return retry end
-for i,key in ipairs(KEYS) do
- for j=1,tonumber(ARGV[i+3]) do
-  redis.call('ZADD',key,now,ARGV[6]..':'..j)
+for _,key in ipairs(KEYS) do
+ for j=1,recipients do
+  redis.call('ZADD',key,now,ARGV[4]..':'..j)
  end
  redis.call('EXPIRE',key,span)
 end
 return 0`
 
-func (s *Service) limit(ctx context.Context, keys []string, seconds, a, b, x, y int) result {
-	n, e := s.db.Eval(ctx, window, keys, seconds, a, b, x, y, rand.Text()).Int()
+func (s *Service) reserveRecipients(ctx context.Context, f *Form) result {
+	n, e := s.db.Eval(ctx, recipientWindow, []string{"hour:" + f.ID, "global"},
+		f.Security.Rate.Hour, s.Limits.Hour, len(f.Mail.Recipients), rand.Text()).Int()
 	if e != nil {
 		return status(503)
 	}
@@ -100,8 +100,7 @@ func (s *Service) submit(f *Form, key string, values map[string]string) result {
 	if smtpCtx.Err() != nil {
 		return complete(status(503), "")
 	}
-	n := len(f.Mail.Recipients)
-	if res := s.limit(smtpCtx, []string{"hour:" + f.ID, "global"}, 3600, f.Security.Rate.Hour, s.Limits.Hour, n, n); res.code != 0 {
+	if res := s.reserveRecipients(smtpCtx, f); res.code != 0 {
 		return complete(res, "")
 	}
 	switch s.deliver(smtpCtx, &f.Mail, msg) {

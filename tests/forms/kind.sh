@@ -25,18 +25,14 @@ FROM mailu-test/mailu-nginx:local
 COPY conf /conf/
 COPY config.py forms.py /
 DOCKER
-kind load docker-image --name "$name" "forms-check/front:$name" mailu-forms45:local redis:7-alpine
+kind load docker-image --name "$name" "forms-check/front:$name" mailu-forms45:local
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=mail.example.com' \
     -addext 'subjectAltName=DNS:mail.example.com' -keyout "$work/key" -out "$work/crt" 2>/dev/null
 "${k[@]}" create secret tls mailu-certificates --cert="$work/crt" --key="$work/key"
 echo redis://forms-store:6379 >"$work/store"
-echo fixture-validation >"$work/validate"
-echo fixture-submission >"$work/sendmail"
 "${k[@]}" create secret generic forms-client --from-file=store="$work/store" \
-    --from-file=validate="$work/validate" --from-file=sendmail="$work/sendmail" \
     --from-file=smtp-ca="$work/crt"
-sed -e 's/auth.example.com/127.0.0.1:8443/' -e 's/^        requests_per_minute: 60/        requests_per_minute: 1/' optional/forms/examples/forms.yaml >"$work/forms.yaml"
-"${k[@]}" create configmap forms-config --from-file="$work/forms.yaml"
+"${k[@]}" create configmap forms-config --from-file=optional/forms/examples/forms.yaml
 python3 - "$name" >"$work/values.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open("optional/forms/examples/helm.yaml"))
@@ -65,34 +61,13 @@ for pod in $pods; do
     "${k[@]}" exec "$pod" -c front -- sh -ec '
         api=http://127.0.0.1/forms/contact/api/v1
         curl -fsS -H "X-Forwarded-Proto: https" "$api/schema" | grep apiBasePath
+        curl -fsS -H "X-Forwarded-Proto: https" -H "Origin: https://www.example.com" \
+          -H "Content-Type: application/json" -d "{\"email\":\"guest@example.org\",\"message\":\"Hello\"}" \
+          "$api/validate" | grep -F "\"status\":\"Ok\""
         test "$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-Proto: https" \
           -H "Origin: https://www.example.com" -H "Content-Type: application/json" \
-          -H "Authorization: Bearer fixture" -d "{}" "$api/validate")" = 503'
+          -d "{}" "$api/validate")" = 400'
 done
-# A failed issuer connection still spends one request. Once Redis starts,
-# the next replica must see the first replica's charge.
-"${k[@]}" run forms-store --image=redis:7-alpine --image-pull-policy=Never --labels=app=forms-store
-python3 -c 'import yaml
-for obj in yaml.safe_load_all(open("optional/forms/examples/resources.yaml")):
-    if obj["kind"] in ("Service", "NetworkPolicy"):
-        print(yaml.safe_dump(obj, explicit_start=True))' | "${k[@]}" apply -f -
-"${k[@]}" wait --for=condition=Ready pod/forms-store --timeout=90s
-set -- $pods
-request_status() {
-    "${k[@]}" exec "$1" -c front -- curl -s -o /dev/null -w "%{http_code}" \
-        -H "X-Forwarded-Proto: https" -H "X-Forwarded-For: 192.0.2.1" \
-        -H "Origin: https://www.example.com" -H "Content-Type: application/json" \
-        -H "Authorization: Bearer fixture" -d "{}" http://127.0.0.1/forms/contact/api/v1/validate
-}
-for _ in {1..15}; do
-    test "$(request_status "$1")" = 503
-    if "${k[@]}" exec forms-store -- redis-cli EXISTS req:contact:validate:192.0.2.1 | grep -qx 1; then
-        break
-    fi
-    sleep 1
-done
-test "$(request_status "$2")" = 429
-echo 'Second front honored the shared limit'
 "${k[@]}" set image deployment/mailu-front forms=missing-sidecar:fixture
 for _ in {1..30}; do
     if "${k[@]}" get pods -o json | python3 -c '

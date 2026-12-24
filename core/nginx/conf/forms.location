@@ -8,7 +8,6 @@ location {{ match }} {
     proxy_request_buffering off;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
-    proxy_set_header X-Real-IP $remote_addr;
     proxy_next_upstream off;
     proxy_pass http://$forms_backend$request_uri;
     error_page 502 504 =503 @forms_unavailable;

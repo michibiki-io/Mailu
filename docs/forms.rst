@@ -41,16 +41,34 @@ HTTPS redirect continues to apply to the unregistered mount.
 
 Resolve the returned ``apiBasePath`` against the API origin. Append
 ``/validate`` or ``/sendmail`` and POST an application/json object of strings.
-An authorized send always validates, even without a preceding validate.
+A send always validates, including when the client skips validate.
 Only schema GET permits a missing Origin. Allow the site's exact origin
 (scheme, host, effective port). OPTIONS must request the route's method
-and only Authorization, Content-Type and Idempotency-Key. After origin
+and only Content-Type and Idempotency-Key. After origin
 approval Forms echoes it, varies on Origin and exposes Retry-After.
 
-Use direct HTTPS with front's usual certificate and ports 80 and 443.
-For external TLS termination use the Mailu reverse proxy configuration
-(e.g. TLS_FLAVOR=mail), set REAL_IP_FROM to the proxy addresses only and
-REAL_IP_HEADER=X-Real-IP. A terminating nginx can use this location on
+For public deployment, route the Forms mount and all paths beneath it
+through a gateway. Keep front's HTTP and HTTPS listeners on a private
+network or use a firewall to allow web traffic to front only from the
+gateway. An overlapping nginx location on front disables the Forms mount.
+Apply IP-based limits and abuse controls at the gateway. For forms that
+require authentication, use gateway authentication such as ForwardAuth.
+CORS controls browser cross-origin access. Requests admitted to a public
+form can spend its delivery quota.
+
+When a gateway requires cross-origin browsers to send credential headers or
+cookies, handle the preflight and all browser-facing CORS headers at the
+gateway, including on error responses. Forms applies its configured Origin
+policy to forwarded requests and serves preflight for the two headers above.
+The Forms response does not enable credentialed CORS.
+
+Use HTTPS on the public gateway. To use HTTPS between the gateway and
+front, use front's usual certificate. If Mailu uses HTTP-01 to obtain its
+certificate, forward ``/.well-known/acme-challenge/`` to front separately
+on public port 80 as described in :doc:`web-subpath`.
+For TLS termination at the gateway, use the Mailu reverse proxy
+configuration (e.g. TLS_FLAVOR=mail). Set REAL_IP_FROM to the proxy addresses
+only and REAL_IP_HEADER=X-Real-IP. A terminating nginx can use this location on
 both listeners, outside any server-level redirect::
 
     location ^~ /forms/ {
@@ -63,27 +81,17 @@ both listeners, outside any server-level redirect::
     }
 
 Cover the exact mount too and adjust both paths for the base. Preserve
-the prefix and request headers. Disable redirect, retries and ForwardAuth
-for Forms at every hop. Public HTTP gets 403. Connection failure before a
-response gets 503. These front errors omit CORS headers, so browser code
-may see a network failure. Only front should reach Forms HTTP.
-
-Use separate issuer clients, IDs, secret files and audiences for every
-operation on every form. The issuer must serve HTTPS RFC 7662 POST with
-client_secret_basic and accept a form-encoded token. For active tokens
-return boolean active, exactly the expected aud (string or singleton
-array) and boolean single_use (false for validation, true for submission).
-Expiration is checked if supplied. No scope is needed. The issuer must
-check audience before consumption and atomically consume a valid submission
-token before responding. Test simultaneous uses and wrong-client requests
-with your staging issuer. Never give Forms the Admin API token.
+the prefix and request headers. Disable HTTP redirects and upstream POST
+retries for Forms at each hop. Front returns 403 for public plain HTTP.
+Front returns 503 on a connection failure before a response. These front
+errors omit CORS headers, so browser code may see a network failure.
+Only front should reach Forms HTTP.
 
 Serve ``optional/forms/dev/`` separately on a trusted HTTPS development
-origin. Enter a schema URL and paste tokens issued to the test site. Use a
-fresh submission token for every click, including corrections and result
-lookups. The client retains a random key for unchanged input until New
-inquiry. Avoid reloading the page during lookup. A production client
-should retain the key for the whole attempt and avoid automatic retries.
+origin with access to the Forms routes. Enter the schema URL. The client
+retains a random key for unchanged input until New inquiry. Avoid reloading
+the page during a result lookup. A production client should retain the key
+for the whole attempt.
 
 Field order, labels, defaults, options, rules, codes and messages are
 public. Use a named validator tag such as ``jp_phone``, ``oneof=a b`` or
@@ -110,19 +118,17 @@ Delivery and recovery
 
 A dedicated persistent Redis with AOF, synchronous fsync and no eviction
 holds the rolling windows and key results. Restrict access to Forms.
-Keep all replicas on the same store. Defaults are 65,536 body bytes,
-60 attempts and 20 previous authorization or validation errors per rolling
-minute per form, operation and IPv4 address or IPv6 /64. Process slots
-are independent (16 validate and 4 sendmail). These limits return 429
-before introspection. Hourly limits count recipients, default 20 per form
-and 100 globally. Their 429 follows token consumption. Respect Retry-After.
+Keep all replicas on the same store. The default request body limit is
+65,536 bytes. Process slots are independent (16 validate and 4 sendmail).
+Hourly limits count recipients, default 20 per form and 100 globally.
+Concurrency and hourly limits return 429. Respect Retry-After.
 An attempted SMTP transaction always spends its quota.
 
 Send one optional Idempotency-Key of 1 to 200 visible ASCII characters
 without spaces. The default retention is 600 seconds from reservation and
-must exceed the 30-second processing deadline. Use a fresh token with
-the same key, form and input to check a result. Only 200 means accepted
-by the queue. A recorded success replays across replicas and restarts.
+must exceed the 30-second processing deadline. Use the same key, form
+and input to check a result. A 200 response confirms queue acceptance.
+A recorded success replays across replicas and restarts.
 409 means different content, processing or uncertain delivery. Render
 failure (500), exhausted quota or definitive SMTP rejection (503) release
 the key. A lost final reply or recording failure returns 503 and can
@@ -130,13 +136,14 @@ leave delivery uncertain. Avoid creating another key to bypass a conflict.
 There is no duplicate protection after expiry, state loss or key omission.
 
 400 includes field errors where available. Display messages as plain text.
-401 requires a valid token, 403 indicates origin or permission failure,
+403 from Forms indicates an origin or preflight rejection,
 413 requires a smaller request and 415 requires JSON. Inspect X-Request-ID
 and structured status logs. Run ``/forms health`` and ``/forms metrics``
 inside the container. These use a private Unix socket. Configuration
-errors yield 503 throughout the active mount. Redis or issuer outages
-affect POSTs. Admin checks managed domains and the exact enabled bounce
-mailbox at startup. Temporary failures retry every five seconds. Until
+errors yield 503 throughout the active mount. When Redis is unavailable,
+validate continues to validate input and sendmail returns 503 without
+starting a new delivery. Admin checks managed domains and the exact enabled
+bounce mailbox at startup. Temporary failures retry every five seconds. Until
 confirmed only the affected sendmail is unavailable. Definitive results
 are cached. Restart Forms after domain or bounce mailbox changes.
 
@@ -158,8 +165,8 @@ uses only the recipients in its configuration.
 
 Both Forms and Submission are disabled by default. Enable the Submission
 flag on Admin and Postfix and pass the same value to Forms. With Forms
-enabled and Submission disabled, sendmail returns 503 before checking
-authorization. The Forms SMTP target defaults to ``workload-smtp``. Set
+enabled and Submission disabled, sendmail returns 503. The Forms SMTP target
+defaults to ``workload-smtp``. Set
 ``FORMS_SMTP_HOST`` to that name or the direct Service FQDN. The port stays
 10028. An invalid name disables sendmail while schema and validate remain
 available.
@@ -206,7 +213,7 @@ directory and set ``FORK_TAG``, ``DOMAIN`` and any web subpath in the Mailu
 environment file. Place forms.yaml, rspamd-logging.inc and
 stunnel-receiver.conf from the examples in that directory.
 
-* ``client/`` contains smtp-ca, validate, sendmail and store. Use
+* ``client/`` contains smtp-ca and store. Use
   ``redis://forms-store:6379/0`` for the example Redis.
 * ``server/`` contains server.pem and server.key for Postfix.
 * ``tunnel/`` contains receiver.pem, receiver.key, workload-ca.pem, forms.pem,

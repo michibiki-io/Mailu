@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,7 +26,6 @@ type Service struct {
 	*Config
 	submissionEnabled bool
 	db                *redis.Client
-	issuer            *http.Client
 	tls               *tls.Config
 	routes            map[string]*Form
 	slots             map[string]chan struct{}
@@ -90,7 +88,6 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	res = s.handle(w, r)
 }
 
-var bearer = regexp.MustCompile(`(?i)^Bearer +([A-Za-z0-9._~+/-]+=*)$`)
 var keyRE = regexp.MustCompile(`^[!-~]{1,200}$`)
 
 func (s *Service) handle(w http.ResponseWriter, r *http.Request) result {
@@ -140,10 +137,6 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) result {
 	if e != nil || mt != "application/json" {
 		return status(415)
 	}
-	token := bearer.FindStringSubmatch(one(r.Header, "Authorization"))
-	if token == nil {
-		return status(401)
-	}
 	key := ""
 	if len(r.Header.Values("Idempotency-Key")) > 0 {
 		key = one(r.Header, "Idempotency-Key")
@@ -151,52 +144,27 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) result {
 			return status(400)
 		}
 	}
-	ip, e := netip.ParseAddr(one(r.Header, "X-Real-IP"))
-	if e != nil || ip.Zone() != "" {
-		return status(503)
-	}
-	ip = ip.Unmap()
-	if ip.Is6() {
-		ip = netip.PrefixFrom(ip, 64).Masked().Addr()
-	}
-	bucket := f.ID + ":" + op + ":" + ip.String()
-	ctx := r.Context()
-	rate := f.Security.Rate
-	if res := s.limit(ctx, []string{"req:" + bucket, "fail:" + bucket}, 60, rate.Requests, rate.Failures, 1, 0); res.code != 0 {
-		return res
-	}
 	select {
 	case s.slots[op] <- struct{}{}:
 		defer func() { <-s.slots[op] }()
 	default:
 		return limited(1)
 	}
-	res := status(s.authorize(ctx, f, op, token[1]))
-	var values map[string]string
-	if res.code == 200 {
-		obj := object(b)
-		if obj == nil {
-			res = status(400)
-		} else {
-			var errs map[string]FieldError
-			values, errs = s.validate(f, obj)
-			if len(errs) > 0 {
-				res = result{code: 400, body: map[string]any{"status": "BadRequest", "errors": errs}}
-			}
-		}
+	obj := object(b)
+	if obj == nil {
+		return status(400)
 	}
-	if res.code == 400 || res.code == 401 || res.code == 403 {
-		if fail := s.limit(context.WithoutCancel(ctx), []string{"fail:" + bucket}, 60, 0, 0, 1, 0); fail.code != 0 {
-			return fail
-		}
+	values, errs := s.validate(f, obj)
+	if len(errs) > 0 {
+		return result{code: 400, body: map[string]any{"status": "BadRequest", "errors": errs}}
 	}
-	if res.code == 200 && send {
+	if send {
 		return s.submit(f, key, values)
 	}
-	return res
+	return status(200)
 }
 
-// Reject duplicate top-level keys, including duplicate authorization claims.
+// Reject duplicate top-level keys.
 func object(b []byte) map[string]any {
 	if !utf8.Valid(b) {
 		return nil
