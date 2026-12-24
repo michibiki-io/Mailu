@@ -63,10 +63,12 @@ policy to forwarded requests and serves preflight for the two headers above.
 The Forms response does not enable credentialed CORS.
 
 Use HTTPS on the public gateway. To use HTTPS between the gateway and
-front, use front's usual certificate. For TLS termination at the gateway
-use the Mailu reverse proxy
-configuration (e.g. TLS_FLAVOR=mail), set REAL_IP_FROM to the proxy addresses only and
-REAL_IP_HEADER=X-Real-IP. A terminating nginx can use this location on
+front, use front's usual certificate. If Mailu uses HTTP-01 to obtain its
+certificate, forward ``/.well-known/acme-challenge/`` to front separately
+on public port 80 as described in :doc:`web-subpath`.
+For TLS termination at the gateway, use the Mailu reverse proxy
+configuration (e.g. TLS_FLAVOR=mail). Set REAL_IP_FROM to the proxy addresses
+only and REAL_IP_HEADER=X-Real-IP. A terminating nginx can use this location on
 both listeners, outside any server-level redirect::
 
     location ^~ /forms/ {
