@@ -48,7 +48,9 @@ and only Content-Type and Idempotency-Key. After origin
 approval Forms echoes it, varies on Origin and exposes Retry-After.
 
 For public deployment, route the Forms mount and all paths beneath it
-through a gateway. Block direct public access to the same routes on front.
+through a gateway. Keep front's HTTP and HTTPS listeners on a private
+network or use a firewall to allow web traffic to front only from the
+gateway. An overlapping nginx location on front disables the Forms mount.
 Apply IP-based limits and abuse controls at the gateway. For forms that
 require authentication, use gateway authentication such as ForwardAuth.
 CORS controls browser cross-origin access. Requests admitted to a public
@@ -60,8 +62,9 @@ gateway, including on error responses. Forms applies its configured Origin
 policy to forwarded requests and serves preflight for the two headers above.
 The Forms response does not enable credentialed CORS.
 
-Use HTTPS on the public gateway. For TLS termination at front, use its
-usual certificate. For external TLS termination use the Mailu reverse proxy
+Use HTTPS on the public gateway. To use HTTPS between the gateway and
+front, use front's usual certificate. For TLS termination at the gateway
+use the Mailu reverse proxy
 configuration (e.g. TLS_FLAVOR=mail), set REAL_IP_FROM to the proxy addresses only and
 REAL_IP_HEADER=X-Real-IP. A terminating nginx can use this location on
 both listeners, outside any server-level redirect::

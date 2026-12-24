@@ -332,6 +332,36 @@ func TestConcurrencyAndReservation(t *testing.T) {
 	}
 }
 
+func TestSubmissionResultRecordingFailure(t *testing.T) {
+	if os.Getenv("TEST_REDIS") == "" {
+		t.Skip("use tests/forms/unit.sh")
+	}
+	cfg, _ := fixture(t)
+	cfg = strings.Replace(cfg, "id: contact", "id: recording-failure", 1)
+	first, other := start(t, cfg), start(t, cfg)
+	delivered := false
+	first.deliver = func(context.Context, *Mail, []byte) outcome {
+		delivered = true
+		if err := first.db.Close(); err != nil {
+			t.Error(err)
+		}
+		return accepted
+	}
+	other.deliver = func(context.Context, *Mail, []byte) outcome {
+		t.Error("duplicate delivery after SMTP acceptance")
+		return rejected
+	}
+	if w := call(first, "sendmail", good, "lost-result"); w.Code != 503 {
+		t.Errorf("result recording failure returned %d", w.Code)
+	}
+	if !delivered {
+		t.Fatal("initial delivery did not reach SMTP")
+	}
+	if w := call(other, "sendmail", good, "lost-result"); w.Code != 409 {
+		t.Errorf("retry after result recording failure returned %d", w.Code)
+	}
+}
+
 func TestSubmissionReservesTimeToReleaseKey(t *testing.T) {
 	if os.Getenv("TEST_REDIS") == "" {
 		t.Skip("use tests/forms/unit.sh")
