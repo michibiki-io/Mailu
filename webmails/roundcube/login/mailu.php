@@ -47,9 +47,24 @@ class mailu extends rcube_plugin
         header('HTTP/1.0 403 Forbidden');
         print('mailu sso failure');
       } else {
-        header('Location: sso.php', 302);
+        header('Location: sso.php?_mailu_detect_timezone=1', 302);
       }
       exit();
+    }
+
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['_mailu_detect_timezone'] ?? null) === '1') {
+      // Detect after Mailu authentication, regardless of how the Mailu session was established.
+      header('Content-Type: text/html; charset=UTF-8');
+      readfile(__DIR__ . '/sso.html');
+      exit();
+    }
+
+    // Roundcube reads _timezone from GET, POST and cookies on successful login.
+    // Only pass through the validated value from the detection form.
+    unset($_GET['_timezone'], $_COOKIE['_timezone']);
+    $timezone = $_POST['_timezone'] ?? null;
+    if (!is_string($timezone) || !in_array($timezone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+      unset($_POST['_timezone']);
     }
 
     $args['user'] = $_SERVER['HTTP_X_REMOTE_USER'];
