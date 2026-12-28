@@ -19,6 +19,13 @@ class mailu extends rcube_plugin
 
   function startup($args)
   {
+    // Another tab can finish signing in before the detection form is submitted.
+    if (!empty($_SESSION['user_id']) && ($_POST['_mailu_sso'] ?? null) === '1'
+        && basename($_SERVER['PHP_SELF']) === 'sso.php') {
+      header('Location: index.php', 302);
+      exit();
+    }
+
     // mailu admin button
     $rcmail = rcmail::get_instance();
     if (!$rcmail->output->framed and $rcmail->config->get('show_mailu_button', false)) {

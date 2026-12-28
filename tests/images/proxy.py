@@ -93,18 +93,24 @@ def web():
             callback = get(provider, 302).headers["Location"]
             return get(callback, 302)
 
+        def submit_timezone(timezone, **kwargs):
+            result = browser.post(ORIGIN + MAILBOX + "sso.php",
+                                  data={"_mailu_sso": "1", "_timezone": timezone},
+                                  timeout=10, allow_redirects=False, **kwargs)
+            assert result.status_code == 302, (result.status_code, result.text[:300])
+            index = result.headers["Location"]
+            assert index == "index.php", index
+            return index
+
         def open_roundcube(timezone, **kwargs):
             sso = get(MAILBOX, 302).headers["Location"]
             assert sso == "sso.php?_mailu_detect_timezone=1", sso
             detection = get(MAILBOX + sso, 200)
             assert 'method="post" action="sso.php"' in detection.text
+            assert 'name="_mailu_sso" value="1"' in detection.text
             assert 'src="plugins/mailu/sso.js"' in detection.text
             get(MAILBOX + "plugins/mailu/sso.js", 200)
-            result = browser.post(ORIGIN + MAILBOX + "sso.php", data={"_timezone": timezone},
-                                  timeout=10, allow_redirects=False, **kwargs)
-            assert result.status_code == 302, (result.status_code, result.text[:300])
-            index = result.headers["Location"]
-            assert index == "index.php", index
+            index = submit_timezone(timezone, **kwargs)
             inbox = get(MAILBOX + index, 200)
             assert "Mailu Webmail" in inbox.text
             assert any(cookie.name == "roundcube_sessauth" for cookie in browser.cookies)
@@ -160,6 +166,8 @@ def web():
             return
 
         check_message(inbox, "14:33")
+        # A second tab can submit after this tab has finished logging in.
+        submit_timezone("UTC")
         check_message(get(MAILBOX + "index.php", 200), "14:33")
         assert links.hrefs and all(links.hrefs), links.hrefs
         destinations = {urljoin(inbox.url, href) for href in links.hrefs}
